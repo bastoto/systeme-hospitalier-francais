@@ -66,7 +66,8 @@ app.setErrorHandler((err, req, reply) => {
 
 registerApi(app);
 
-const dist = path.join(config.root, 'web', 'dist');
+// Built web app (served by the CDN on Vercel, by Fastify elsewhere).
+const dist = path.join(config.root, 'public');
 if (fs.existsSync(dist)) {
   await app.register(fastifyStatic, { root: dist, wildcard: false });
   app.setNotFoundHandler((req, reply) => {

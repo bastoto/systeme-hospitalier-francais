@@ -25,7 +25,7 @@ function Login({ onLogged }: { onLogged: () => void }) {
           <div><h1>Plateforme hospitalière unifiée</h1><p className="sub">Preuve de concept — un seul dossier, des tâches administratives automatisées, une IA souveraine.</p></div>
         </div>
         <div className="alert info" style={{ marginTop: 14 }}>
-          Démonstration : choisissez un profil (mot de passe <b>demo</b>). En production, la connexion se fait par <b>Pro Santé Connect</b> (e-CPS ou carte CPS), conformément à la PGSSI-S. Toutes les données sont fictives.
+          Démonstration : choisissez un profil (mot de passe <b>demo</b>). En production, la connexion se fait par <b>Pro Santé Connect</b> (e-CPS ou carte CPS), conformément à la PGSSI-S. Toutes les données sont fictives ; la démonstration en ligne se réinitialise régulièrement.
         </div>
         <div className="personas">
           {users.data?.map((u) => (

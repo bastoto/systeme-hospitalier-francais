@@ -2,7 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const dataDir = process.env.DATA_DIR ?? path.join(root, 'data');
+// On Vercel the only writable location is /tmp: the demo database lives there and is
+// re-seeded whenever a new function instance starts (a public demo that resets itself).
+export const onVercel = Boolean(process.env.VERCEL);
+const dataDir = process.env.DATA_DIR ?? (onVercel ? '/tmp/shf-data' : path.join(root, 'data'));
 
 export const config = {
   root,
@@ -11,7 +14,7 @@ export const config = {
   // Key encryption keys. In production these live in an HSM / KMS held by the hospital,
   // never next to the data. The file-based keyring is a stand-in for the PoC.
   keyringFile: process.env.KEYRING_FILE ?? path.join(dataDir, 'keys', 'keyring.json'),
-  host: process.env.HOST ?? '127.0.0.1',
+  host: process.env.HOST ?? (onVercel ? '0.0.0.0' : '127.0.0.1'),
   port: Number(process.env.PORT ?? 3000),
   production: process.env.NODE_ENV === 'production',
   session: { idleMinutes: 15, maxHours: 10 },
