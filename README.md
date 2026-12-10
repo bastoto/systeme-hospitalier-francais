@@ -12,3 +12,5 @@ Core principles:
 ## Status
 
 Phase 1, research: a study of how French hospitals operate today and which tasks can be automated. See `reports/` and `research_notes/`.
+
+Strategy: the platform is built as a complete system of record (designed to replace the patient record and admissions software over time) but adopted module by module, with connectors to legacy systems during migration.
