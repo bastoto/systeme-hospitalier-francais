@@ -4,10 +4,5 @@
   "buildCommand": "npm run build",
   "regions": [
     "cdg1"
-  ],
-  "functions": {
-    "server.ts": {
-      "includeFiles": "public/**"
-    }
-  }
+  ]
 }
