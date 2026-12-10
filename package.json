@@ -13,7 +13,7 @@
     "start": "npm run build && node server.ts",
     "server": "node --watch server.ts",
     "seed": "node server/src/seed.ts --reset",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.check.json",
     "test": "node --test server/test/*.test.ts"
   },
   "dependencies": {

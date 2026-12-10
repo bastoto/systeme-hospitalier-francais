@@ -3,15 +3,13 @@
     "target": "es2024",
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "lib": ["es2024", "dom", "dom.iterable"],
-    "jsx": "react-jsx",
-    "strict": true,
-    "noEmit": true,
     "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "noCheck": true,
+    "outDir": "build"
   },
-  "include": ["server.ts", "server/src", "server/test", "web/src"]
+  "include": ["server.ts", "server/src"]
 }
