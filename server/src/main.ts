@@ -3,7 +3,6 @@ import path from 'node:path';
 import type Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
-import fastifyStatic from '@fastify/static';
 import { config } from './config.ts';
 import { get } from './db.ts';
 import { COOKIE, HttpError, sessionUser } from './auth.ts';
@@ -69,15 +68,21 @@ app.setErrorHandler((err, req, reply) => {
 
 registerApi(app);
 
-// Built web app (served by the CDN on Vercel, by Fastify elsewhere).
+// Built web app (served by the CDN on Vercel, by this handler elsewhere). A tiny handler
+// instead of a plugin: fewer dependencies, and path traversal is explicitly refused.
 const dist = path.join(config.root, 'public');
-if (fs.existsSync(dist)) {
-  await app.register(fastifyStatic, { root: dist, wildcard: false });
-  app.setNotFoundHandler((req, reply) => {
-    if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'Route inconnue' });
-    return reply.sendFile('index.html');
-  });
-}
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+app.setNotFoundHandler((req, reply) => {
+  if (req.url.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return reply.code(404).send({ error: 'Route inconnue' });
+  const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+  let file = path.resolve(dist, rel);
+  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
+  if (!fs.existsSync(file)) return reply.code(404).send('Interface non construite : lancez npm run build');
+  const ext = path.extname(file);
+  reply.type(TYPES[ext] ?? 'application/octet-stream');
+  reply.header('Cache-Control', rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  return reply.send(fs.readFileSync(file));
+});
 
 await app.listen({ host: config.host, port: config.port });
 const users = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
