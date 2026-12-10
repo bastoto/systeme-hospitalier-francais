@@ -1,16 +1,123 @@
 # Système hospitalier français — unified hospital platform (proof of concept)
 
-A sovereign, AI-assisted platform for French hospitals. The goal is to take repetitive administrative work off caregivers (doctors, nurses, medical secretaries, admissions staff) so they can spend their time on patient care.
+A sovereign, AI-assisted platform for French hospitals. It takes repetitive administrative work off caregivers (doctors, nurses, medical secretaries, admissions staff) so they can spend their time on patients.
 
-Core principles:
+> **Proof of concept.** All data is fictitious. National services (INSi, SESAM-Vitale, CDRi, MSSanté, DMP, ROR) are **simulated** behind the same contracts as the real services. Nothing here is certified for production use with real patient data.
 
-- **Enter once, reuse everywhere:** patient identity (INS), insurance and contact data are captured once and pre-filled into every form, letter and printout.
-- **Automation with human validation:** agents and workflows draft documents, coding and reports; a professional always validates.
-- **Sovereign AI:** Mistral AI models, self-hosted; no patient data leaves the hospital's infrastructure.
-- **Security first:** built to meet HDS, PGSSI-S, GDPR/CNIL, NIS2 and EU AI Act requirements.
+## Why
 
-## Status
+The research study in [`reports/`](reports/French%20hospital%20administrative%20automation.md) shows that a French hospital runs 80 to 300 separate applications, so the same identity, insurance and stay data is typed again at the admissions desk, at triage, on the ward and on every printed form. The burden is mainly a data-consolidation problem; AI helps only on top of a single, trustworthy record.
 
-Phase 1, research: a study of how French hospitals operate today and which tasks can be automated. See `reports/` and `research_notes/`.
+**Strategy:** the platform is built as a complete system of record, designed to replace the patient record (DPI) and admissions software (GAM) over time. Hospitals adopt it module by module, with connectors (HL7 v2, CDA, FHIR) to the legacy systems during migration. See the "Strategy" section of the report.
 
-Strategy: the platform is built as a complete system of record (designed to replace the patient record and admissions software over time) but adopted module by module, with connectors to legacy systems during migration.
+## What the proof of concept does
+
+| Module | What it removes from staff |
+|---|---|
+| **One patient identity** (RNIV) | Re-typing identity: read once from the Carte Vitale, an ID check or an AI-assisted extraction from a referral letter. Qualified through INSi, with field-level provenance. Duplicate detection on encrypted data, and a merge worklist for the identity-vigilance cell. |
+| **Documents generated from the record** | Re-filling forms. Patient labels, *bulletin de situation*, trusted-person form, discharge letter, transport prescription, sick note / work-accident certificate and rehab (SMR) request are all pre-filled. Reprinting days later costs zero keystrokes. |
+| **Rights and billing pre-check agent** | FIDES/ROC rejections weeks later. Missing or expired rights, missing complementary insurance and incomplete contact data are flagged at the desk. |
+| **Discharge preparation agent** | Assembling the discharge pack. One discharge plan produces every document, a drafted *lettre de liaison* (Mistral, with cited sources) for the physician to validate, and transport and GP tasks. After validation the letter goes out by MSSanté and to the DMP. |
+| **Bed and flow board** | Phone calls and manual rounds to find beds. A live map by unit, with readiness states (discharge planned → left → cleaning → available) and ROR capacity concepts (beds closed for lack of staff are counted separately). Discharge-to-ready turnaround is measured. |
+| **Connected-bed fleet** (hardware-ready) | Pairing by 6-digit code, signed device messages, a 3-step bed button and BLE tags for stretchers. The patient record always wins: a conflicting button press opens a task instead of overwriting data. A simulator stands in for the hardware. |
+| **Worklists by role** | Hunting for what to do next. Agents create tasks for the right role: triage nurse, physician, secretary, bed manager, admissions, identity-vigilance. |
+| **Security and audit** | — Every access is traced in a tamper-evident log, with an integrity check, a "break the glass" view and a security overview. |
+
+Roles with their own workspaces: admissions agent, triage nurse (IOA), ward nurse, physician, medical secretary, bed manager, identity-vigilance cell, medical information physician (DIM), security officer / DPO.
+
+## Run it
+
+Requirements: Node.js 24 or later (uses the built-in `node:sqlite` and native TypeScript type stripping). Nothing else is needed: no database server, no Docker.
+
+```bash
+npm install
+npm start            # builds the web app, starts http://127.0.0.1:3000
+```
+
+Demo accounts (password `demo`) are listed on the login page: `accueil`, `ioa`, `ide.urg`, `ide.med`, `dr.urg`, `dr.med`, `secretariat`, `lits`, `idv`, `dim`, `rssi`.
+
+Other commands:
+
+```bash
+npm run dev          # API with auto-restart + Vite hot reload on http://localhost:5173
+npm test             # automated tests (encryption, identity, audit, AI safeguards, devices)
+npm run typecheck
+npm run seed         # reset the demo data
+```
+
+### Suggested demo path
+
+1. **`accueil`**: *Patients et admissions → Nouvelle admission*. Read a Carte Vitale or paste a referral letter into *Saisie assistée*. The duplicate warning appears live (try `NGUYEN`, born 25/07/1992). Create the record, then check the ID document and query INSi.
+2. **`ioa`**: *Urgences*. Triage the waiting patient without re-entering any identity.
+3. **`dr.urg`**: open MARTIN Claire → *Sortie*. Plan the discharge and watch the agents prepare every document. Open the *lettre de liaison*, inspect the cited sources and automatic checks, validate it, and see it sent by MSSanté and to the DMP.
+4. **`lits`**: *Lits et flux*. Press a simulated bed button on an occupied bed (conflict task), discharge, then press again (cleaning → available). Pair a new device in *Flotte connectée*. Publish capacity to the ROR.
+5. **`idv`**: *Identitovigilance*. Merge the planted duplicate.
+6. **`rssi`**: *Sécurité et audit*. Verify the audit chain and see every access, refusal and break-the-glass.
+
+## Sovereign AI: Mistral, hosted in the hospital
+
+The platform talks to any **OpenAI-compatible endpoint** serving Mistral models inside the hospital network: vLLM, Ollama, llama.cpp, or Mistral's on-premise offer. Configure it with environment variables:
+
+```bash
+MISTRAL_BASE_URL=http://127.0.0.1:11434/v1   # default (Ollama)
+MISTRAL_MODEL=mistral                        # e.g. a Ministral 3 8B/14B or Mistral Small build
+MISTRAL_API_KEY=                             # if your inference server requires one
+```
+
+For example with Ollama on a 12 GB GPU: `ollama pull mistral`, then start the platform. Without a reachable model the platform keeps working in a clearly labelled **degraded mode**: extractive summaries and rule-based extraction.
+
+Safeguards, whatever the model:
+
+- Direct identifiers are **pseudonymised before any prompt**, even to the local model.
+- Identity, allergies and medications are **never generated**: they come from structured data.
+- Outputs are **checked automatically**: every paragraph must cite existing sources, numbers and drug names must be traceable to the record, and an "no allergy" claim that contradicts the record is flagged.
+- A professional **validates** every AI-assisted document (HAS A.V.E.C. approach). AI is used for drafting and administrative work only, with no clinical decision support, which keeps the product outside medical-device and high-risk AI Act scope.
+
+Check the licence of the model you deploy (Apache 2.0 for the Mistral 3 family; Mistral Large 4's licence needs a commercial agreement for multi-hospital hosting).
+
+## Security architecture
+
+- **Envelope encryption.** Each record is sealed with its own random AES-256-GCM data key, and data keys are wrapped by a key-encryption key. Associated data binds each ciphertext to its table, row and column. KEK rotation re-wraps keys without re-encrypting data. *PoC: keyring file in `data/keys/`. Production: HSM/KMS held by the hospital.*
+- **Search without decryption.** Keyed HMAC blind indexes on name, phonetic key, birth date and INS.
+- **Access control.** Role-based permissions plus a care-relationship rule: clinical data is visible only to the care team of the patient's unit, or through a justified, one-hour, audited break-the-glass.
+- **Audit.** An HMAC-chained log of every access, refusal and change, with an integrity check in the UI. Any edit or deletion is detected.
+- **Sessions.** HttpOnly SameSite=Strict cookies, 15-minute idle timeout, scrypt passwords, login throttling, anti-CSRF header, and strict security headers (CSP, no framing, no referrer). *Production: Pro Santé Connect (e-CPS / CPS) replaces passwords.*
+- **Devices.** One-time pairing codes, per-device secrets delivered once, HMAC-SHA256 signed events with timestamp window and nonce replay protection.
+- **Production path.** On-premise or HDS-certified hosting, TLS 1.3 with hybrid post-quantum key exchange (X25519MLKEM768) at the reverse proxy, a DPIA before go-live, immutable backups, NIS2 and CaRE alignment, and a PASSI penetration test. The full checklist is in the research report.
+
+## Code map
+
+```
+server/src/
+  main.ts            HTTP server, security headers, CSRF, sessions
+  api.ts             REST API (all routes, permission checks, audit)
+  auth.ts            roles, permissions, care-relationship rule, break-the-glass
+  audit.ts           HMAC-chained audit log
+  crypto/            keyring (KEK, HKDF purpose keys), envelope encryption, blind indexes
+  events.ts          workflow engine (agents react to domain events, every run is recorded)
+  workflows.ts       the automation agents
+  modules/
+    identity.ts      golden record, RNIV status, provenance, duplicates, merge
+    national.ts      simulated INSi, Carte Vitale, CDRi, MSSanté, DMP, ROR
+    coverage.ts      rights and billing pre-check
+    encounters.ts    stays, triage, beds, discharge, clinical items
+    documents.ts     document templates generated from the record
+    ai.ts            Mistral client, pseudonymisation, discharge-letter drafting, output checks
+    beds.ts          bed layers, readiness flow, ROR capacity, turnaround
+    devices.ts       connected-bed fleet: pairing, signed events
+    simulator.ts     device simulator (stands in for hardware)
+  seed.ts            fictitious demo data
+web/src/             React interface (French), one workspace per role
+reports/             research study
+research_notes/      detailed research notes behind the report
+```
+
+## Status and next steps
+
+- **Done:** research study; working proof of concept for the five priority use cases, plus the hardware-ready bed fleet.
+- **Next:**
+  - a FHIR R4 API facade over the data model;
+  - certified connectors (INSi, SESAM-Vitale/ApCV, CDRi, MSSanté, DMP, ROR);
+  - Pro Santé Connect login;
+  - HL7 v2 PAM listener for coexistence with an incumbent DPI;
+  - a pilot that measures re-asks per patient, duplicates created, same-day discharge letters, billing rejections and bed turnaround.
