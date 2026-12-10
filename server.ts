@@ -1,2 +1,5 @@
-// Vercel entrypoint (Fastify zero-configuration detection). Locally, use `npm start`.
-import './server/src/main.ts';
+// Entrypoint: `npm start` locally, detected automatically by Vercel (Fastify on Vercel Functions).
+import Fastify from 'fastify';
+import { start } from './server/src/main.ts';
+
+await start(Fastify);

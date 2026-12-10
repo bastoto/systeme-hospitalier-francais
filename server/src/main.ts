@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Fastify, { type FastifyRequest } from 'fastify';
+import type Fastify from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { config } from './config.ts';
@@ -10,9 +11,11 @@ import { registerApi } from './api.ts';
 import './workflows.ts';
 import { seedIfEmpty } from './seed.ts';
 
+/** Builds and starts the platform. The Fastify factory is injected by the entrypoint (server.ts). */
+export async function start(createFastify: typeof Fastify) {
 await seedIfEmpty();
 
-const app = Fastify({ logger: { level: config.production ? 'info' : 'warn' }, bodyLimit: 1_048_576, trustProxy: config.production });
+const app = createFastify({ logger: { level: config.production ? 'info' : 'warn' }, bodyLimit: 1_048_576, trustProxy: config.production });
 
 await app.register(cookie);
 
@@ -80,3 +83,4 @@ await app.listen({ host: config.host, port: config.port });
 const users = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
 console.log(`\n  Plateforme hospitalière (PoC) — http://${config.host}:${config.port}`);
 console.log(`  ${users} comptes de démonstration · IA : ${config.mistral.baseUrl} (${config.mistral.model})\n`);
+}
