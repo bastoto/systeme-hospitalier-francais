@@ -43,7 +43,8 @@ Other commands:
 ```bash
 npm run dev          # API with auto-restart + Vite hot reload on http://localhost:5173
 npm test             # automated tests (encryption, identity, audit, AI safeguards, devices)
-npm run check:replication   # multi-instance replication check (no external service needed)
+npm run check:replication   # multi-instance replication check over the REST API (no external service needed)
+node scripts/replication-check.mjs --tcp   # same check over the native Redis protocol (REDIS_URL)
 npm run typecheck
 npm run seed         # reset the demo data
 ```
