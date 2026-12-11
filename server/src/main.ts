@@ -10,13 +10,17 @@ import { registerApi } from './api.ts';
 import './workflows.ts';
 import { seedIfEmpty } from './seed.ts';
 
-/** Builds and starts the platform. The Fastify factory is injected by the entrypoint (server.ts). */
-export async function start(createFastify: typeof Fastify) {
-await seedIfEmpty();
+/**
+ * Builds the platform synchronously (the Fastify factory is injected by the entrypoint, server.ts).
+ * Demo-data seeding runs in the background; requests wait for it before being served.
+ */
+export function buildApp(createFastify: typeof Fastify) {
+console.log('  Démarrage de la plateforme…');
+const ready = seedIfEmpty().catch((e) => { console.error('Échec de l\'initialisation', e); throw e; });
 
 const app = createFastify({ logger: { level: config.production ? 'info' : 'warn' }, bodyLimit: 1_048_576, trustProxy: config.production });
 
-await app.register(cookie);
+app.register(cookie);
 
 // Keep the raw body: device events are verified against the exact bytes that were signed.
 app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
@@ -28,6 +32,7 @@ const DEVICE_ROUTES = ['/api/device/'];
 const PUBLIC_ROUTES = ['/api/login', '/api/demo-users'];
 
 app.addHook('onRequest', async (req) => {
+  await ready;
   if (!req.url.startsWith('/api/')) return;
   req.user = sessionUser(req.cookies[COOKIE]) ?? undefined;
   const isDevice = DEVICE_ROUTES.some((r) => req.url.startsWith(r));
@@ -84,8 +89,12 @@ app.setNotFoundHandler((req, reply) => {
   return reply.send(fs.readFileSync(file));
 });
 
-await app.listen({ host: config.host, port: config.port });
-const users = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
-console.log(`\n  Plateforme hospitalière (PoC) — http://${config.host}:${config.port}`);
-console.log(`  ${users} comptes de démonstration · IA : ${config.mistral.baseUrl} (${config.mistral.model})\n`);
+
+return app;
+}
+
+export function logStarted() {
+  const users = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
+  console.log(`\n  Plateforme hospitalière (PoC) — http://${config.host}:${config.port}`);
+  console.log(`  ${users} comptes de démonstration · IA : ${config.mistral.baseUrl} (${config.mistral.model})\n`);
 }
