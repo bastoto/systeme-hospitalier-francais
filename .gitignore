@@ -13,3 +13,4 @@ web/dist/
 public/
 .vercel/
 build/
+server/src/generated/

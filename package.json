@@ -9,11 +9,11 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build --config web/vite.config.ts",
+    "build": "vite build --config web/vite.config.ts && node scripts/embed-static.mjs",
     "start": "npm run build && node server.ts",
     "server": "node --watch server.ts",
     "seed": "node server/src/seed.ts --reset",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "typecheck": "npm run build && tsc -p tsconfig.check.json",
     "test": "node --test server/test/*.test.ts"
   },
   "dependencies": {

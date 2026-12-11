@@ -73,22 +73,30 @@ app.setErrorHandler((err, req, reply) => {
 
 registerApi(app);
 
-// Built web app (served by the CDN on Vercel, by this handler elsewhere). A tiny handler
-// instead of a plugin: fewer dependencies, and path traversal is explicitly refused.
+// Built web app. Read from public/ when present, otherwise from the copy embedded at build time
+// (serverless hosts). A tiny handler instead of a plugin: path traversal is explicitly refused.
 const dist = path.join(config.root, 'public');
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
-app.setNotFoundHandler((req, reply) => {
-  if (req.url.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return reply.code(404).send({ error: 'Route inconnue' });
-  const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
-  let file = path.resolve(dist, rel);
-  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
-  if (!fs.existsSync(file)) return reply.code(404).send('Interface non construite : lancez npm run build');
-  const ext = path.extname(file);
-  reply.type(TYPES[ext] ?? 'application/octet-stream');
-  reply.header('Cache-Control', rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
-  return reply.send(fs.readFileSync(file));
-});
+let embedded: Promise<Record<string, string> | null> | null = null;
+const loadEmbedded = () => (embedded ??= import('./generated/static-files.ts').then((m) => m.files as Record<string, string>).catch(() => null));
 
+async function readStatic(rel: string): Promise<Buffer | null> {
+  const file = path.resolve(dist, rel);
+  if (file.startsWith(dist + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return fs.readFileSync(file);
+  const emb = await loadEmbedded();
+  return emb && Object.hasOwn(emb, rel) ? Buffer.from(emb[rel], 'base64') : null;
+}
+
+app.setNotFoundHandler(async (req, reply) => {
+  if (req.url.startsWith('/api/') || (req.method !== 'GET' && req.method !== 'HEAD')) return reply.code(404).send({ error: 'Route inconnue' });
+  let rel = path.posix.normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^\/+/, '') || 'index.html';
+  let body = rel.includes('..') ? null : await readStatic(rel);
+  if (!body) { rel = 'index.html'; body = await readStatic(rel); }
+  if (!body) return reply.code(404).type('text/plain; charset=utf-8').send('Interface non construite : lancez npm run build');
+  reply.type(TYPES[path.extname(rel)] ?? 'application/octet-stream');
+  reply.header('Cache-Control', rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  return reply.send(body);
+});
 
 return app;
 }
