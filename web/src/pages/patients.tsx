@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, age, Card, Empty, Field, fmtDate, fmtDateTime, go, IdStatus, Modal, Runs, toast, useApi, useBusy, ENC_STATUS } from '../ui.tsx';
+import { api, age, Avatar, Card, DOC_STATUS, Empty, ENC_STATUS, Field, fmtDate, fmtDateTime, go, Icon, IdStatus, ListItem, Modal, PageHeader, Runs, Spinner, toast, useApi, useBusy } from '../ui.tsx';
 import { can, type Me } from '../App.tsx';
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -21,51 +21,49 @@ function toIdentity(f: Form) {
   };
 }
 
-function PatientTable({ rows }: { rows: any[] }) {
-  if (!rows.length) return <Empty>Aucun patient trouvé.</Empty>;
+function PatientRow({ p }: { p: any }) {
   return (
-    <table className="t">
-      <thead><tr><th>Patient</th><th>Naissance</th><th>IPP</th><th>Identité</th><th>Séjour en cours</th></tr></thead>
-      <tbody>
-        {rows.map((p) => (
-          <tr key={p.id} className="click" onClick={() => go(`/patients/${p.id}`)}>
-            <td><b>{p.name}</b><div className="small muted">Né(e) {p.birthName} — {p.givenNames}</div></td>
-            <td>{fmtDate(p.birthDate)} <span className="muted">({age(p.birthDate)} ans, {p.sex})</span></td>
-            <td className="mono">{p.ipp}</td>
-            <td><IdStatus s={p.status} /></td>
-            <td>{p.activeEncounter ? <span className="badge brand">{p.activeEncounter.unit} · {ENC_STATUS[p.activeEncounter.status]}</span> : <span className="muted">—</span>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <ListItem avatar={p.name} href={`#/patients/${p.id}`}
+      title={p.name}
+      sub={<>Né(e) {p.birthName} · {fmtDate(p.birthDate)} · {age(p.birthDate)} ans · <span className="mono">{p.ipp}</span></>}
+      meta={<><IdStatus s={p.status} />{p.activeEncounter && <span className="badge brand">{p.activeEncounter.unit} · {ENC_STATUS[p.activeEncounter.status]}</span>}</>}
+    />
   );
 }
 
 export function PatientsPage({ me, startNew }: { me: Me; startNew?: boolean }) {
   const [q, setQ] = useState({ name: '', birthDate: '', ins: '', ipp: '' });
   const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState(false);
   const list = useApi<any[]>(`/api/patients${query}`, [query]);
-  const [creating, setCreating] = useState(Boolean(startNew));
+  const creating = Boolean(startNew);
   const search = () => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v.trim()) as [string, string][]);
     setQuery(p.toString() ? `?${p}` : '');
   };
+  if (creating) return <NewPatient onCancel={() => go('/patients')} />;
   return (
     <>
-      <div className="topbar">
-        <div><h1>Patients et admissions</h1><p className="sub">Recherche sur données chiffrées par index aveugles : le nom n'est jamais stocké en clair.</p></div>
-        {can(me, 'patient.write') && !creating && <button className="btn" onClick={() => setCreating(true)}>Nouvelle admission</button>}
-      </div>
-      {creating && <NewPatient onCancel={() => setCreating(false)} />}
-      <Card title="Rechercher un patient">
-        <form className="form" onSubmit={(e) => { e.preventDefault(); search(); }}>
-          <Field label="Nom (de naissance ou utilisé, recherche phonétique)"><input value={q.name} onChange={(e) => setQ({ ...q, name: e.target.value })} /></Field>
-          <Field label="Date de naissance"><input type="date" value={q.birthDate} onChange={(e) => setQ({ ...q, birthDate: e.target.value })} /></Field>
-          <Field label="Matricule INS"><input value={q.ins} onChange={(e) => setQ({ ...q, ins: e.target.value })} /></Field>
-          <Field label="IPP"><input value={q.ipp} onChange={(e) => setQ({ ...q, ipp: e.target.value })} /></Field>
-          <div className="row wide"><button className="btn">Rechercher</button><button type="button" className="btn ghost" onClick={() => { setQ({ name: '', birthDate: '', ins: '', ipp: '' }); setQuery(''); }}>Effacer</button></div>
+      <PageHeader title="Patients" sub="Recherche sur données chiffrées par index aveugles : aucun nom n'est stocké en clair."
+        actions={can(me, 'patient.write') && <a className="btn primary" href="#/patients/nouveau"><Icon name="userPlus" size={18} />Nouvelle admission</a>} />
+      <Card>
+        <form onSubmit={(e) => { e.preventDefault(); search(); }}>
+          <div className="row" style={{ flexWrap: 'nowrap' }}>
+            <div className="searchbar" style={{ flex: 1 }}><Icon name="search" size={18} /><input placeholder="Nom (de naissance ou utilisé, phonétique)" value={q.name} onChange={(e) => setQ({ ...q, name: e.target.value })} enterKeyHint="search" /></div>
+            <button type="button" className={`btn ${filters ? 'soft' : 'ghost'} icon-only`} onClick={() => setFilters(!filters)} aria-label="Filtres"><Icon name="list" size={18} /></button>
+            <button className="btn icon-only" aria-label="Rechercher"><Icon name="search" size={18} /></button>
+          </div>
+          {filters && (
+            <div className="form" style={{ marginTop: 12 }}>
+              <Field label="Date de naissance"><input type="date" value={q.birthDate} onChange={(e) => setQ({ ...q, birthDate: e.target.value })} /></Field>
+              <Field label="Matricule INS"><input inputMode="numeric" value={q.ins} onChange={(e) => setQ({ ...q, ins: e.target.value })} /></Field>
+              <Field label="IPP"><input value={q.ipp} onChange={(e) => setQ({ ...q, ipp: e.target.value })} /></Field>
+            </div>
+          )}
         </form>
-        <div style={{ marginTop: 12 }}>{list.data && <PatientTable rows={list.data} />}</div>
+      </Card>
+      <Card flush title={query ? 'Résultats' : 'Dossiers récents'} icon="users">
+        {!list.data ? <div style={{ padding: 16 }}><Spinner /></div> : list.data.length ? <div className="list">{list.data.map((p) => <PatientRow key={p.id} p={p} />)}</div> : <Empty icon="search">Aucun patient trouvé.</Empty>}
       </Card>
     </>
   );
@@ -76,9 +74,10 @@ function NewPatient({ onCancel }: { onCancel: () => void }) {
   const [source, setSource] = useState('saisie');
   const [amo, setAmo] = useState<any>(null);
   const [dups, setDups] = useState<any[]>([]);
-  const [assist, setAssist] = useState(false);
+  const [sheet, setSheet] = useState<null | 'card' | 'assist'>(null);
   const [text, setText] = useState('');
   const [assistInfo, setAssistInfo] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
   const [runs, setRuns] = useState<any[] | null>(null);
   const cards = useApi<{ cardId: string; label: string }[]>('/api/national/cards');
   const { busy, run } = useBusy();
@@ -98,6 +97,7 @@ function NewPatient({ onCancel }: { onCancel: () => void }) {
     setF({ ...f, birthName: b.birthName, givenNames: b.givenNames, sex: b.sex, birthDate: b.birthDate, addressLine: b.address.line, postalCode: b.address.postalCode, city: b.address.city });
     setAmo(r.amo);
     setSource('carte_vitale');
+    setSheet(null);
     toast('Carte Vitale lue : identité et droits pré-remplis');
   });
 
@@ -110,7 +110,8 @@ function NewPatient({ onCancel }: { onCancel: () => void }) {
       gpName: x.gpName ?? f.gpName, trustedPersonName: x.trustedPersonName ?? f.trustedPersonName, trustedPersonPhone: x.trustedPersonPhone ?? f.trustedPersonPhone,
     });
     setSource('saisie_assistee');
-    setAssistInfo(`${Object.keys(x).length} champ(s) extrait(s) — ${r.mode === 'ia' ? 'Mistral (local)' : 'règles (IA indisponible)'}${r.unverified.length ? ` · à vérifier : ${r.unverified.join(', ')}` : ''}. Vérifiez chaque champ avant d'enregistrer.`);
+    setSheet(null);
+    setAssistInfo(`${Object.keys(x).length} champ(s) extrait(s) — ${r.mode === 'ia' ? 'Mistral (local)' : 'règles, IA indisponible'}${r.unverified.length ? ` · à vérifier : ${r.unverified.join(', ')}` : ''}. Vérifiez chaque champ.`);
   });
 
   const create = () => run(async () => {
@@ -126,65 +127,80 @@ function NewPatient({ onCancel }: { onCancel: () => void }) {
   });
 
   return (
-    <Card title="Nouvelle admission" actions={<button className="btn ghost small" onClick={onCancel}>Annuler</button>}>
-      <div className="row" style={{ marginBottom: 12 }}>
-        <select style={{ maxWidth: 320 }} defaultValue="" onChange={(e) => e.target.value && readCard(e.target.value)} disabled={busy}>
-          <option value="">Lire une carte Vitale (simulation)…</option>
-          {cards.data?.map((c) => <option key={c.cardId} value={c.cardId}>{c.label}</option>)}
-        </select>
-        <button className="btn ai" onClick={() => setAssist(!assist)}>Saisie assistée depuis un courrier</button>
-        <span className="badge brand">Source : {SOURCE_LABEL[source]}</span>
+    <>
+      <PageHeader title="Nouvelle admission" sub="Saisie unique : ces informations ne seront plus jamais redemandées." back="#/patients" actions={<button className="btn ghost" onClick={onCancel}>Annuler</button>} />
+      <div className="grid2" style={{ marginBottom: 4 }}>
+        <button className="unitcard" onClick={() => setSheet('card')}>
+          <div className="row"><span className="li-ic"><Icon name="card" /></span><div><b>Lire la carte Vitale</b><div className="small muted">Identité et droits en un geste</div></div></div>
+        </button>
+        <button className="unitcard" onClick={() => setSheet('assist')}>
+          <div className="row"><span className="li-ic" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}><Icon name="sparkles" /></span><div><b>Saisie assistée</b><div className="small muted">Depuis un courrier d'adressage (Mistral)</div></div></div>
+        </button>
       </div>
-      {assist && (
-        <div className="card" style={{ background: '#f8fbfb' }}>
-          <p className="small muted" style={{ marginTop: 0 }}>Collez un courrier d'adressage, une fiche de transfert ou des notes d'accueil. Mistral, hébergé dans l'établissement, propose les champs ; chaque valeur doit figurer dans le texte, et vous validez.</p>
-          <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Exemple : Cher confrère, je vous adresse Mme NGUYEN Thi, née le 25/07/1992, demeurant 45 rue de la République 93200 Saint-Denis, tél. 06 55 44 33 22, pour douleurs abdominales. Dr Omar Belkacem'} />
-          <div className="row" style={{ marginTop: 8 }}><button className="btn ai" disabled={busy || !text.trim()} onClick={extract}>Extraire les champs</button>{assistInfo && <span className="small muted">{assistInfo}</span>}</div>
-        </div>
-      )}
+      <div className="row" style={{ margin: '10px 0 14px' }}><span className="badge brand"><Icon name="pin" size={13} />Source : {SOURCE_LABEL[source]}</span>{assistInfo && <span className="small muted">{assistInfo}</span>}</div>
+
       {dups.length > 0 && (
-        <div className="alert warn">
-          <b>Ce patient existe peut-être déjà.</b> Utilisez le dossier existant plutôt que d'en créer un nouveau (risque de doublon).
-          <table className="t" style={{ marginTop: 6 }}><tbody>
-            {dups.map((d) => (
-              <tr key={d.id}><td><b>{d.name}</b> — {fmtDate(d.birthDate)} · {d.ipp}</td><td><IdStatus s={d.status} /></td><td className="small">{Math.round(d.score * 100)} % · {d.reasons.join(', ')}</td>
-                <td><button className="btn small" onClick={() => go(`/patients/${d.id}`)}>Ouvrir ce dossier</button></td></tr>
-            ))}
-          </tbody></table>
+        <div className="alert warn" style={{ display: 'block' }}>
+          <div className="row" style={{ marginBottom: 6 }}><Icon name="alert" /><b>Ce patient existe peut-être déjà</b></div>
+          <div className="small">Ouvrez le dossier existant plutôt que d'en créer un nouveau.</div>
+          <div className="list" style={{ marginTop: 6 }}>
+            {dups.map((d) => <ListItem key={d.id} avatar={d.name} href={`#/patients/${d.id}`} title={d.name} sub={`${fmtDate(d.birthDate)} · ${d.ipp} · ${Math.round(d.score * 100)} % — ${d.reasons.join(', ')}`} />)}
+          </div>
         </div>
       )}
-      <h3>Identité (traits stricts RNIV)</h3>
-      <div className="form">
-        <Field label="Nom de naissance *"><input value={f.birthName} onChange={set('birthName')} /></Field>
-        <Field label="Prénom(s) de naissance * (tous, dans l'ordre)"><input value={f.givenNames} onChange={set('givenNames')} /></Field>
-        <Field label="Date de naissance *"><input type="date" value={f.birthDate} onChange={set('birthDate')} /></Field>
-        <Field label="Sexe *"><select value={f.sex} onChange={set('sex')}><option value="">—</option><option value="F">Féminin</option><option value="M">Masculin</option><option value="I">Indéterminé</option></select></Field>
-        <Field label="Code lieu de naissance (INSEE)"><input value={f.birthPlaceCode} onChange={set('birthPlaceCode')} /></Field>
-        <Field label="Nom utilisé"><input value={f.usedName} onChange={set('usedName')} /></Field>
-        <Field label="Prénom utilisé"><input value={f.usedGivenName} onChange={set('usedGivenName')} /></Field>
-      </div>
-      <h3>Coordonnées et entourage</h3>
-      <div className="form">
-        <Field label="Téléphone"><input value={f.phone} onChange={set('phone')} /></Field>
-        <Field label="Courriel"><input value={f.email} onChange={set('email')} /></Field>
-        <Field label="Adresse"><input value={f.addressLine} onChange={set('addressLine')} /></Field>
-        <Field label="Code postal"><input value={f.postalCode} onChange={set('postalCode')} /></Field>
-        <Field label="Ville"><input value={f.city} onChange={set('city')} /></Field>
-        <Field label="Médecin traitant"><input value={f.gpName} onChange={set('gpName')} /></Field>
-        <Field label="Adresse MSSanté du médecin traitant"><input value={f.gpMssante} onChange={set('gpMssante')} /></Field>
-        <Field label="Personne de confiance"><input value={f.trustedPersonName} onChange={set('trustedPersonName')} /></Field>
-        <Field label="Lien"><input value={f.trustedPersonRelation} onChange={set('trustedPersonRelation')} /></Field>
-        <Field label="Téléphone personne de confiance"><input value={f.trustedPersonPhone} onChange={set('trustedPersonPhone')} /></Field>
-        <Field label="Profession"><input value={f.occupation} onChange={set('occupation')} /></Field>
-        <Field label="Employeur"><input value={f.employer} onChange={set('employer')} /></Field>
-      </div>
-      {amo && <div className="alert ok" style={{ marginTop: 12 }}>Droits AMO lus sur la carte : {amo.regime}, {amo.caisse}, droits jusqu'au {fmtDate(amo.rightsUntil)}{amo.ald ? ', ALD' : ''}{amo.css ? ', CSS' : ''}. Ils seront enregistrés et contrôlés automatiquement.</div>}
-      <div className="row" style={{ marginTop: 14 }}>
-        <button className="btn" disabled={busy || !f.birthName || !f.givenNames || !f.birthDate || !f.sex} onClick={create}>Créer le dossier</button>
-        <span className="small muted">Ces informations ne seront plus jamais redemandées : tous les documents seront pré-remplis.</span>
-      </div>
+
+      <Card title="Identité" icon="user">
+        <p className="small muted">Traits stricts du Référentiel National d'Identitovigilance.</p>
+        <div className="form">
+          <Field label="Nom de naissance *"><input value={f.birthName} onChange={set('birthName')} autoCapitalize="characters" /></Field>
+          <Field label="Prénom(s) de naissance * (tous, dans l'ordre)"><input value={f.givenNames} onChange={set('givenNames')} /></Field>
+          <Field label="Date de naissance *"><input type="date" value={f.birthDate} onChange={set('birthDate')} /></Field>
+          <Field label="Sexe *"><select value={f.sex} onChange={set('sex')}><option value="">—</option><option value="F">Féminin</option><option value="M">Masculin</option><option value="I">Indéterminé</option></select></Field>
+          <Field label="Nom utilisé"><input value={f.usedName} onChange={set('usedName')} /></Field>
+          <Field label="Prénom utilisé"><input value={f.usedGivenName} onChange={set('usedGivenName')} /></Field>
+        </div>
+      </Card>
+      <Card title="Coordonnées" icon="phone">
+        <div className="form">
+          <Field label="Téléphone"><input type="tel" inputMode="tel" value={f.phone} onChange={set('phone')} /></Field>
+          <Field label="Courriel"><input type="email" inputMode="email" value={f.email} onChange={set('email')} /></Field>
+          <Field label="Adresse" wide><input value={f.addressLine} onChange={set('addressLine')} autoComplete="street-address" /></Field>
+          <Field label="Code postal"><input inputMode="numeric" value={f.postalCode} onChange={set('postalCode')} /></Field>
+          <Field label="Ville"><input value={f.city} onChange={set('city')} /></Field>
+        </div>
+        <button className="btn ghost small" style={{ marginTop: 12 }} onClick={() => setMore(!more)}><Icon name={more ? 'chevronLeft' : 'plus'} size={16} />Médecin traitant, entourage, profession</button>
+        {more && (
+          <div className="form" style={{ marginTop: 12 }}>
+            <Field label="Médecin traitant"><input value={f.gpName} onChange={set('gpName')} /></Field>
+            <Field label="MSSanté du médecin traitant"><input type="email" value={f.gpMssante} onChange={set('gpMssante')} /></Field>
+            <Field label="Personne de confiance"><input value={f.trustedPersonName} onChange={set('trustedPersonName')} /></Field>
+            <Field label="Lien"><input value={f.trustedPersonRelation} onChange={set('trustedPersonRelation')} /></Field>
+            <Field label="Téléphone personne de confiance"><input type="tel" value={f.trustedPersonPhone} onChange={set('trustedPersonPhone')} /></Field>
+            <Field label="Profession"><input value={f.occupation} onChange={set('occupation')} /></Field>
+            <Field label="Employeur"><input value={f.employer} onChange={set('employer')} /></Field>
+          </div>
+        )}
+      </Card>
+      {amo && <div className="alert ok"><Icon name="check" /><div>Droits lus sur la carte : {amo.regime}, {amo.caisse}, droits jusqu'au {fmtDate(amo.rightsUntil)}{amo.ald ? ', ALD' : ''}{amo.css ? ', CSS' : ''}. Ils seront contrôlés automatiquement.</div></div>}
       <Runs runs={runs} />
-    </Card>
+      <div className="actionbar">
+        <button className="btn primary" disabled={busy || !f.birthName || !f.givenNames || !f.birthDate || !f.sex} onClick={create}>{busy ? <Spinner /> : <Icon name="check" size={18} />}Créer le dossier</button>
+      </div>
+
+      {sheet === 'card' && (
+        <Modal title="Lecture de la carte Vitale" onClose={() => setSheet(null)}>
+          <p className="small muted">Simulation : choisissez une carte de démonstration.</p>
+          <div className="list">{cards.data?.map((c) => <ListItem key={c.cardId} icon="card" title={c.label} onClick={() => !busy && void readCard(c.cardId)} />)}</div>
+        </Modal>
+      )}
+      {sheet === 'assist' && (
+        <Modal title="Saisie assistée" onClose={() => setSheet(null)}>
+          <p className="small muted">Collez un courrier d'adressage, une fiche de transfert ou des notes d'accueil. Mistral, hébergé dans l'établissement, propose les champs ; chaque valeur doit figurer dans le texte, et vous validez.</p>
+          <textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Exemple : Cher confrère, je vous adresse Mme NGUYEN Thi, née le 25/07/1992, demeurant 45 rue de la République 93200 Saint-Denis, tél. 06 55 44 33 22, pour douleurs abdominales. Dr Omar Belkacem'} />
+          <button className="btn ai block" style={{ marginTop: 12 }} disabled={busy || !text.trim()} onClick={extract}>{busy ? <Spinner /> : <Icon name="sparkles" size={18} />}Extraire les champs</button>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -204,13 +220,14 @@ function PatientView({ me, id }: { me: Me; id: string }) {
   const [modal, setModal] = useState<null | 'edit' | 'admit' | 'mutuelle' | 'card'>(null);
   const [docType, setDocType] = useState('CNI');
   const { busy, run } = useBusy();
-  if (p.error) return <div className="alert danger">{p.error}</div>;
-  if (!p.data) return null;
+  if (p.error) return <div className="alert danger"><Icon name="alert" />{p.error}</div>;
+  if (!p.data) return <Spinner />;
   const d = p.data;
   const i = d.identity;
   const pv = i.provenance ?? {};
   const active = d.encounters.find((e: any) => e.status !== 'sorti');
   const write = can(me, 'patient.write');
+  const fullName = `${(i.usedName || i.birthName).toUpperCase()} ${i.usedGivenName || i.givenNames.split(' ')[0]}`;
 
   const insi = () => run(async () => {
     const r = await api<any>(`/api/patients/${id}/insi`, 'POST', {});
@@ -219,102 +236,99 @@ function PatientView({ me, id }: { me: Me; id: string }) {
   });
   const checkDoc = () => run(async () => { const r = await api<any>(`/api/patients/${id}/id-document`, 'POST', { type: docType }); toast(`Pièce vérifiée — identité ${r.status}`); await p.reload(); });
   const cdri = () => run(async () => { const r = await api<any>(`/api/patients/${id}/coverage`, 'POST', { useCdri: true, amc: d.coverage?.coverage?.amc ?? null }); setRuns(r.runs); await p.reload(); });
+  const cov = d.coverage;
 
   return (
     <>
-      <div className="topbar">
-        <div>
-          <h1>{(i.usedName || i.birthName).toUpperCase()} {i.usedGivenName || i.givenNames.split(' ')[0]}</h1>
-          <p className="sub">Né(e) {i.birthName} · {fmtDate(i.birthDate)} ({age(i.birthDate)} ans) · {i.sex} · <span className="mono">{d.ipp}</span> · <IdStatus s={d.status} /></p>
+      <section className="card">
+        <div className="row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+          <Avatar name={fullName} size="lg" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1>{fullName}</h1>
+            <div className="small muted" style={{ marginTop: 4 }}>Né(e) {i.birthName} · {fmtDate(i.birthDate)} · {age(i.birthDate)} ans · {i.sex} · <span className="mono">{d.ipp}</span></div>
+            <div className="row" style={{ marginTop: 8, gap: 6 }}><IdStatus s={d.status} />{active && <span className="badge brand">{active.unit} · {ENC_STATUS[active.status]}</span>}</div>
+          </div>
         </div>
-        <div className="row">
-          {active && <button className="btn" onClick={() => go(`/sejours/${active.id}`)}>Ouvrir le séjour en cours</button>}
-          {!active && can(me, 'encounter.create') && <button className="btn" onClick={() => setModal('admit')}>Admettre</button>}
+        <div className="row" style={{ marginTop: 14 }}>
+          {active && <a className="btn primary" href={`#/sejours/${active.id}`}><Icon name="stethoscope" size={18} />Séjour en cours</a>}
+          {!active && can(me, 'encounter.create') && <button className="btn primary" onClick={() => setModal('admit')}><Icon name="plus" size={18} />Admettre</button>}
+          {write && <button className="btn ghost" onClick={() => setModal('edit')}><Icon name="phone" size={18} />Coordonnées</button>}
         </div>
-      </div>
+      </section>
       <div className="steps">
-        <span className={`step ${i.idDocument ? 'done' : ''}`}>{i.idDocument ? '✓' : '○'} Pièce d'identité vérifiée{i.idDocument ? ` (${i.idDocument.type})` : ''}</span>
-        <span className={`step ${i.ins ? 'done' : ''}`}>{i.ins ? '✓' : '○'} INS récupérée (INSi)</span>
-        <span className={`step ${d.status === 'qualifiee' ? 'done' : ''}`}>{d.status === 'qualifiee' ? '✓' : '○'} Identité qualifiée → DMP et MSSanté possibles</span>
-        <span className={`step ${d.coverage?.status === 'ok' ? 'done' : ''}`}>{d.coverage?.status === 'ok' ? '✓' : '○'} Droits contrôlés</span>
+        <span className={`step ${i.idDocument ? 'done' : ''}`}><Icon name={i.idDocument ? 'check' : 'card'} size={15} />Pièce vérifiée{i.idDocument ? ` (${i.idDocument.type})` : ''}</span>
+        <span className={`step ${i.ins ? 'done' : ''}`}><Icon name={i.ins ? 'check' : 'shield'} size={15} />INS récupérée</span>
+        <span className={`step ${d.status === 'qualifiee' ? 'done' : ''}`}><Icon name={d.status === 'qualifiee' ? 'check' : 'send'} size={15} />DMP et MSSanté possibles</span>
+        <span className={`step ${cov?.status === 'ok' ? 'done' : ''}`}><Icon name={cov?.status === 'ok' ? 'check' : 'euro'} size={15} />Droits contrôlés</span>
       </div>
       <Runs runs={runs} />
       <div className="grid2">
         <div>
-          <Card title="Identité" actions={write && <button className="btn ghost small" onClick={() => setModal('edit')}>Modifier les coordonnées</button>}>
-            <p className="small muted" style={{ marginTop: 0 }}>Survolez une valeur pour voir sa provenance (qui, quand, quelle source).</p>
-            <dl className="kv2">
+          <Card title="Identité" icon="user">
+            <p className="xs muted">Survolez ou touchez une valeur pour voir sa provenance.</p>
+            <dl className="kv">
               <dt>Nom de naissance</dt><ProvDD v={i.birthName} p={pv.birthName} />
               <dt>Prénom(s)</dt><ProvDD v={i.givenNames} p={pv.givenNames} />
               <dt>Nom / prénom utilisés</dt><ProvDD v={[i.usedName, i.usedGivenName].filter(Boolean).join(' ') || null} p={pv.usedName} />
-              <dt>Matricule INS</dt><ProvDD v={i.ins ? `${i.ins.matricule} (OID ${i.ins.oid})` : null} p={pv.ins} />
-              <dt>Lieu de naissance</dt><ProvDD v={i.birthPlaceCode} p={pv.birthPlaceCode} />
+              <dt>Matricule INS</dt><ProvDD v={i.ins ? `${i.ins.matricule}` : null} p={pv.ins} />
               <dt>Adresse</dt><ProvDD v={i.address ? `${i.address.line}, ${i.address.postalCode} ${i.address.city}` : null} p={pv.address} />
               <dt>Téléphone</dt><ProvDD v={i.phone} p={pv.phone} />
               <dt>Courriel</dt><ProvDD v={i.email} p={pv.email} />
               <dt>Médecin traitant</dt><ProvDD v={i.gp ? `${i.gp.name}${i.gp.mssante ? ` — ${i.gp.mssante}` : ''}` : null} p={pv.gp} />
               <dt>Personne de confiance</dt><ProvDD v={i.trustedPerson ? `${i.trustedPerson.name} (${i.trustedPerson.relation}) ${i.trustedPerson.phone}` : null} p={pv.trustedPerson} />
-              <dt>Profession / employeur</dt><ProvDD v={[i.occupation, i.employer].filter(Boolean).join(' — ') || null} p={pv.occupation} />
+              <dt>Profession</dt><ProvDD v={[i.occupation, i.employer].filter(Boolean).join(' — ') || null} p={pv.occupation} />
             </dl>
-            {i.ins && <p className="small muted">Les traits d'identité issus de l'INSi ne sont pas modifiables à la main (RNIV) : toute anomalie se signale à la cellule d'identitovigilance.</p>}
+            {i.ins && <p className="xs muted" style={{ marginTop: 12 }}>Traits issus de l'INSi : non modifiables à la main (RNIV). Toute anomalie se signale à la cellule d'identitovigilance.</p>}
           </Card>
           {write && d.status !== 'qualifiee' && (
-            <Card title="Qualifier l'identité">
-              <div className="row">
-                <select style={{ maxWidth: 260 }} value={docType} onChange={(e) => setDocType(e.target.value)}>
+            <Card title="Qualifier l'identité" icon="shield">
+              <div className="stack">
+                <select value={docType} onChange={(e) => setDocType(e.target.value)}>
                   <option value="CNI">Carte nationale d'identité</option><option value="passeport">Passeport</option><option value="titre_sejour">Titre de séjour</option>
                   <option value="acte_naissance">Extrait d'acte de naissance (faible confiance)</option><option value="livret_famille">Livret de famille (faible confiance)</option>
                 </select>
-                <button className="btn ghost" disabled={busy} onClick={checkDoc}>Pièce vérifiée</button>
-                <button className="btn" disabled={busy} onClick={insi}>Interroger l'INSi</button>
+                <div className="row"><button className="btn ghost" style={{ flex: 1 }} disabled={busy} onClick={checkDoc}><Icon name="card" size={18} />Pièce vérifiée</button><button className="btn" style={{ flex: 1 }} disabled={busy} onClick={insi}><Icon name="shield" size={18} />Interroger l'INSi</button></div>
               </div>
             </Card>
           )}
         </div>
         <div>
-          <Card title="Droits et facturation" actions={d.coverage && <span className={`badge ${d.coverage.status === 'ok' ? 'ok' : d.coverage.status === 'bloquant' ? 'danger' : 'warn'}`}>{d.coverage.status === 'ok' ? 'Complet' : d.coverage.status === 'bloquant' ? 'Bloquant' : 'À compléter'}</span>}>
-            {d.coverage ? (
+          <Card title="Droits et facturation" icon="euro" actions={cov && <span className={`badge ${cov.status === 'ok' ? 'ok' : cov.status === 'bloquant' ? 'danger' : 'warn'}`}>{cov.status === 'ok' ? 'Complet' : cov.status === 'bloquant' ? 'Bloquant' : 'À compléter'}</span>}>
+            {cov ? (
               <>
-                <dl className="kv2">
-                  <dt>Assurance maladie</dt><dd>{d.coverage.coverage.amo ? `${d.coverage.coverage.amo.regime} — ${d.coverage.coverage.amo.caisse}, droits au ${fmtDate(d.coverage.coverage.amo.rightsUntil)}${d.coverage.coverage.amo.ald ? ' · ALD' : ''}${d.coverage.coverage.amo.css ? ' · CSS' : ''}` : '—'}</dd>
-                  <dt>Complémentaire</dt><dd>{d.coverage.coverage.amc ? `${d.coverage.coverage.amc.name} (${d.coverage.coverage.amc.contract})${d.coverage.coverage.amc.roc ? ' · ROC' : ' · hors ROC'}` : '—'}</dd>
-                  <dt>Contrôlé le</dt><dd>{fmtDateTime(d.coverage.checkedAt)}</dd>
+                <dl className="kv">
+                  <dt>Assurance maladie</dt><dd>{cov.coverage.amo ? `${cov.coverage.amo.regime} — ${cov.coverage.amo.caisse}, droits au ${fmtDate(cov.coverage.amo.rightsUntil)}${cov.coverage.amo.ald ? ' · ALD' : ''}${cov.coverage.amo.css ? ' · CSS' : ''}` : '—'}</dd>
+                  <dt>Complémentaire</dt><dd>{cov.coverage.amc ? `${cov.coverage.amc.name} (${cov.coverage.amc.contract})${cov.coverage.amc.roc ? ' · ROC' : ' · hors ROC'}` : '—'}</dd>
+                  <dt>Contrôlé le</dt><dd>{fmtDateTime(cov.checkedAt)}</dd>
                 </dl>
-                {d.coverage.findings.map((x: any) => <div key={x.code} className={`alert ${x.level === 'bloquant' ? 'danger' : x.level === 'avertissement' ? 'warn' : 'info'}`}><b>{x.message}</b> {x.action}</div>)}
+                {cov.findings.map((x: any) => <div key={x.code} className={`alert ${x.level === 'bloquant' ? 'danger' : x.level === 'avertissement' ? 'warn' : 'info'}`}><Icon name={x.level === 'info' ? 'eye' : 'alert'} size={18} /><div><b>{x.message}</b> {x.action}</div></div>)}
               </>
-            ) : <Empty>Droits non vérifiés.</Empty>}
+            ) : <Empty icon="euro">Droits non vérifiés.</Empty>}
             {can(me, 'coverage.write') && (
-              <div className="row" style={{ marginTop: 8 }}>
-                <button className="btn ghost small" onClick={() => setModal('card')}>Lire la carte Vitale</button>
-                <button className="btn ghost small" disabled={busy || !i.ins} title={!i.ins ? 'Nécessite l\'INS' : ''} onClick={cdri}>Interroger CDRi</button>
-                <button className="btn ghost small" onClick={() => setModal('mutuelle')}>Complémentaire</button>
+              <div className="row" style={{ marginTop: 10 }}>
+                <button className="btn soft small" onClick={() => setModal('card')}><Icon name="card" size={16} />Carte Vitale</button>
+                <button className="btn soft small" disabled={busy || !i.ins} title={!i.ins ? 'Nécessite l\'INS' : ''} onClick={cdri}><Icon name="refresh" size={16} />CDRi</button>
+                <button className="btn soft small" onClick={() => setModal('mutuelle')}><Icon name="plus" size={16} />Mutuelle</button>
               </div>
             )}
           </Card>
-          <Card title="Séjours">
-            {d.encounters.length ? (
-              <table className="t"><tbody>{d.encounters.map((e: any) => (
-                <tr key={e.id} className="click" onClick={() => go(`/sejours/${e.id}`)}>
-                  <td>{fmtDateTime(e.arrivalAt)}</td><td>{e.kind === 'urgence' ? 'Urgences' : 'Hospitalisation'} · {e.unit}</td><td>{e.reason}</td><td><span className="badge">{ENC_STATUS[e.status]}</span></td>
-                </tr>))}</tbody></table>
-            ) : <Empty>Aucun séjour.</Empty>}
+          <Card title="Séjours" icon="stethoscope" flush>
+            {d.encounters.length ? <div className="list">{d.encounters.map((e: any) => (
+              <ListItem key={e.id} icon={e.kind === 'urgence' ? 'siren' : 'bed'} href={`#/sejours/${e.id}`} title={e.reason} sub={`${e.kind === 'urgence' ? 'Urgences' : 'Hospitalisation'} · ${e.unit} · ${fmtDateTime(e.arrivalAt)}`} meta={<span className={`badge ${e.status === 'sorti' ? '' : 'brand'}`}>{ENC_STATUS[e.status]}</span>} />
+            ))}</div> : <Empty>Aucun séjour.</Empty>}
           </Card>
-          <Card title="Documents">
-            {d.documents.length ? (
-              <table className="t"><tbody>{d.documents.map((doc: any) => (
-                <tr key={doc.id} className="click" onClick={() => go(`/documents/${doc.id}`)}>
-                  <td>{doc.title}{doc.ai_assisted ? <span className="badge brand" style={{ marginLeft: 6 }}>IA</span> : null}</td><td>{fmtDateTime(doc.created_at)}</td>
-                  <td><span className={`badge ${doc.status === 'brouillon' ? 'warn' : 'ok'}`}>{doc.status}</span></td>
-                </tr>))}</tbody></table>
-            ) : <Empty>Aucun document.</Empty>}
-            {active && <p className="small muted">Générer d'autres documents depuis le séjour en cours.</p>}
+          <Card title="Documents" icon="file" flush>
+            {d.documents.length ? <div className="list">{d.documents.map((doc: any) => {
+              const [l, c] = DOC_STATUS[doc.status] ?? [doc.status, ''];
+              return <ListItem key={doc.id} icon="file" href={`#/documents/${doc.id}`} title={doc.title} sub={fmtDateTime(doc.created_at)} meta={<>{doc.ai_assisted ? <span className="badge accent">IA</span> : null}<span className={`badge ${c}`}>{l}</span></>} />;
+            })}</div> : <Empty>Aucun document.</Empty>}
           </Card>
         </div>
       </div>
       {modal === 'edit' && <EditContacts identity={i} id={id} onDone={(r) => { setModal(null); setRuns(r); void p.reload(); }} onClose={() => setModal(null)} />}
       {modal === 'admit' && <AdmitModal patientId={id} onClose={() => setModal(null)} />}
-      {modal === 'mutuelle' && <MutuelleModal patientId={id} amo={d.coverage?.coverage?.amo} onDone={(r) => { setModal(null); setRuns(r); void p.reload(); }} onClose={() => setModal(null)} />}
-      {modal === 'card' && <CardModal patientId={id} amc={d.coverage?.coverage?.amc} onDone={(r) => { setModal(null); setRuns(r); void p.reload(); }} onClose={() => setModal(null)} />}
+      {modal === 'mutuelle' && <MutuelleModal patientId={id} amo={cov?.coverage?.amo} onDone={(r) => { setModal(null); setRuns(r); void p.reload(); }} onClose={() => setModal(null)} />}
+      {modal === 'card' && <CardModal patientId={id} amc={cov?.coverage?.amc} onDone={(r) => { setModal(null); setRuns(r); void p.reload(); }} onClose={() => setModal(null)} />}
     </>
   );
 }
@@ -331,7 +345,7 @@ function EditContacts({ identity: i, id, onDone, onClose }: { identity: any; id:
     const x = toIdentity({ ...f, birthName: i.birthName, givenNames: i.givenNames, sex: i.sex, birthDate: i.birthDate });
     const patch = { phone: x.phone, email: x.email, address: x.address, gp: x.gp, trustedPerson: x.trustedPerson, occupation: x.occupation, employer: x.employer, usedName: x.usedName, usedGivenName: x.usedGivenName };
     const r = await api<any>(`/api/patients/${id}`, 'PATCH', { patch, source: 'saisie' });
-    toast('Coordonnées mises à jour — tous les futurs documents en tiennent compte');
+    toast('Coordonnées mises à jour : tous les futurs documents en tiennent compte');
     onDone(r.runs);
   });
   return (
@@ -339,20 +353,20 @@ function EditContacts({ identity: i, id, onDone, onClose }: { identity: any; id:
       <div className="form">
         <Field label="Nom utilisé"><input value={f.usedName} onChange={set('usedName')} /></Field>
         <Field label="Prénom utilisé"><input value={f.usedGivenName} onChange={set('usedGivenName')} /></Field>
-        <Field label="Téléphone"><input value={f.phone} onChange={set('phone')} /></Field>
-        <Field label="Courriel"><input value={f.email} onChange={set('email')} /></Field>
+        <Field label="Téléphone"><input type="tel" value={f.phone} onChange={set('phone')} /></Field>
+        <Field label="Courriel"><input type="email" value={f.email} onChange={set('email')} /></Field>
         <Field label="Adresse" wide><input value={f.addressLine} onChange={set('addressLine')} /></Field>
-        <Field label="Code postal"><input value={f.postalCode} onChange={set('postalCode')} /></Field>
+        <Field label="Code postal"><input inputMode="numeric" value={f.postalCode} onChange={set('postalCode')} /></Field>
         <Field label="Ville"><input value={f.city} onChange={set('city')} /></Field>
         <Field label="Médecin traitant"><input value={f.gpName} onChange={set('gpName')} /></Field>
-        <Field label="MSSanté du médecin traitant"><input value={f.gpMssante} onChange={set('gpMssante')} /></Field>
+        <Field label="MSSanté du médecin traitant"><input type="email" value={f.gpMssante} onChange={set('gpMssante')} /></Field>
         <Field label="Personne de confiance"><input value={f.trustedPersonName} onChange={set('trustedPersonName')} /></Field>
         <Field label="Lien"><input value={f.trustedPersonRelation} onChange={set('trustedPersonRelation')} /></Field>
-        <Field label="Téléphone"><input value={f.trustedPersonPhone} onChange={set('trustedPersonPhone')} /></Field>
+        <Field label="Téléphone"><input type="tel" value={f.trustedPersonPhone} onChange={set('trustedPersonPhone')} /></Field>
         <Field label="Profession"><input value={f.occupation} onChange={set('occupation')} /></Field>
         <Field label="Employeur"><input value={f.employer} onChange={set('employer')} /></Field>
       </div>
-      <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={busy} onClick={save}>Enregistrer</button></div>
+      <button className="btn primary block" style={{ marginTop: 16 }} disabled={busy} onClick={save}>Enregistrer</button>
     </Modal>
   );
 }
@@ -372,17 +386,17 @@ function AdmitModal({ patientId, onClose }: { patientId: string; onClose: () => 
   });
   return (
     <Modal title="Admission" onClose={onClose}>
-      <p className="small muted" style={{ marginTop: 0 }}>L'identité, les droits et les coordonnées sont déjà connus : seul le motif est demandé.</p>
+      <p className="small muted">Identité, droits et coordonnées sont déjà connus : seul le motif est demandé.</p>
       <div className="form">
         <Field label="Type"><select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, unit: e.target.value === 'urgence' ? 'URG' : f.unit === 'URG' ? 'MED' : f.unit })}><option value="urgence">Passage aux urgences</option><option value="hospitalisation">Hospitalisation</option><option value="ambulatoire">Ambulatoire</option></select></Field>
         <Field label="Service"><select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{units.data?.map((u) => <option key={u.code} value={u.code}>{u.name}</option>)}</select></Field>
         <Field label="Mode d'arrivée"><select value={f.arrivalMode} onChange={(e) => setF({ ...f, arrivalMode: e.target.value })}>{['Moyens personnels', 'Ambulance privée', 'Pompiers', 'SMUR', 'Forces de l\'ordre', 'Transfert'].map((m) => <option key={m}>{m}</option>)}</select></Field>
         <Field label="Adressé par"><input value={f.referredBy} onChange={(e) => setF({ ...f, referredBy: e.target.value })} /></Field>
         <Field label="Motif *" wide><input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
-        <label className="check wide"><input type="checkbox" checked={f.at} onChange={(e) => setF({ ...f, at: e.target.checked })} /> Accident du travail</label>
+        <label className="check wide"><input type="checkbox" checked={f.at} onChange={(e) => setF({ ...f, at: e.target.checked })} />Accident du travail</label>
         {f.at && <><Field label="Date de l'accident"><input type="date" value={f.atDate} onChange={(e) => setF({ ...f, atDate: e.target.value })} /></Field><Field label="Circonstances" wide><input value={f.atCirc} onChange={(e) => setF({ ...f, atCirc: e.target.value })} /></Field></>}
       </div>
-      <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={busy || !f.reason.trim()} onClick={submit}>Admettre</button></div>
+      <button className="btn primary block" style={{ marginTop: 16 }} disabled={busy || !f.reason.trim()} onClick={submit}>{busy ? <Spinner /> : null}Admettre</button>
       <Runs runs={runs} />
     </Modal>
   );
@@ -398,9 +412,9 @@ function MutuelleModal({ patientId, amo, onDone, onClose }: { patientId: string;
         <Field label="Organisme"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="N° AMC"><input value={f.number} onChange={(e) => setF({ ...f, number: e.target.value })} /></Field>
         <Field label="Contrat"><input value={f.contract} onChange={(e) => setF({ ...f, contract: e.target.value })} /></Field>
-        <label className="check"><input type="checkbox" checked={f.roc} onChange={(e) => setF({ ...f, roc: e.target.checked })} /> Raccordée à ROC</label>
+        <label className="check"><input type="checkbox" checked={f.roc} onChange={(e) => setF({ ...f, roc: e.target.checked })} />Raccordée à ROC</label>
       </div>
-      <div className="row" style={{ marginTop: 14 }}><button className="btn" disabled={busy || !f.name} onClick={save}>Enregistrer et contrôler</button></div>
+      <button className="btn primary block" style={{ marginTop: 16 }} disabled={busy || !f.name} onClick={save}>Enregistrer et contrôler</button>
     </Modal>
   );
 }
@@ -414,10 +428,9 @@ function CardModal({ patientId, amc, onDone, onClose }: { patientId: string; amc
     onDone(r.runs);
   });
   return (
-    <Modal title="Lecture de la carte Vitale (simulation)" onClose={onClose}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {cards.data?.map((c) => <button key={c.cardId} className="btn ghost" disabled={busy} onClick={() => read(c.cardId)}>{c.label}</button>)}
-      </div>
+    <Modal title="Lecture de la carte Vitale" onClose={onClose}>
+      <p className="small muted">Simulation : choisissez une carte de démonstration.</p>
+      <div className="list">{cards.data?.map((c) => <ListItem key={c.cardId} icon="card" title={c.label} onClick={() => !busy && void read(c.cardId)} />)}</div>
     </Modal>
   );
 }

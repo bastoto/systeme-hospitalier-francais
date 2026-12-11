@@ -116,7 +116,7 @@ registerApi(app);
 // Built web app. Read from public/ when present, otherwise from the copy embedded at build time
 // (serverless hosts). A tiny handler instead of a plugin: path traversal is explicitly refused.
 const dist = path.join(config.root, 'public');
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 let embedded: Promise<Record<string, string> | null> | null = null;
 const loadEmbedded = () => (embedded ??= import('./generated/static-files.ts').then((m) => m.files as Record<string, string>).catch(() => null));
 

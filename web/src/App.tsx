@@ -1,131 +1,263 @@
 import { useEffect, useState } from 'react';
-import { api, Card, Empty, fmtDateTime, go, toastError, Toaster, useApi, useRoute } from './ui.tsx';
+import { api, Avatar, BED_COLOR, Card, Empty, fmtTime, go, Icon, Modal, Spinner, Stat, toast, toastError, Toaster, useApi, useRoute } from './ui.tsx';
+import type { IconName } from './icons.tsx';
 import { PatientsPage, PatientPage } from './pages/patients.tsx';
 import { EncounterPage, DocumentPage } from './pages/encounter.tsx';
 import { BedsPage } from './pages/beds.tsx';
-import { AutomationPage, BoardPage, IdentityVigilancePage, SecurityPage, TasksList } from './pages/misc.tsx';
+import { AutomationPage, BoardPage, IdentityVigilancePage, SecurityPage, TasksList, TasksPage } from './pages/misc.tsx';
 
 export type Me = { id: string; username: string; display_name: string; role: string; roleLabel: string; unit: string | null; perms: string[]; hospital: string };
 export const can = (me: Me, p: string) => me.perms.includes(p);
 
+/* ---------------- Navigation ---------------- */
+
+type NavItem = { key: string; href: string; label: string; short: string; icon: IconName; show: (me: Me) => boolean };
+const NAV: NavItem[] = [
+  { key: 'home', href: '#/', label: 'Accueil', short: 'Accueil', icon: 'home', show: () => true },
+  { key: 'taches', href: '#/taches', label: 'Mes tâches', short: 'Tâches', icon: 'tasks', show: () => true },
+  { key: 'patients', href: '#/patients', label: 'Patients et admissions', short: 'Patients', icon: 'users', show: (m) => can(m, 'patient.read') },
+  { key: 'urgences', href: '#/urgences', label: 'Urgences', short: 'Urgences', icon: 'siren', show: (m) => can(m, 'patient.read') && (m.unit === 'URG' || m.unit === null) && m.role !== 'rssi' },
+  { key: 'service', href: '#/service', label: 'Patients du service', short: 'Service', icon: 'stethoscope', show: (m) => can(m, 'patient.read') && m.role !== 'accueil' },
+  { key: 'lits', href: '#/lits', label: 'Lits et flux', short: 'Lits', icon: 'bed', show: (m) => can(m, 'bed.read') },
+  { key: 'identitovigilance', href: '#/identitovigilance', label: 'Identitovigilance', short: 'Identités', icon: 'shield', show: (m) => can(m, 'patient.merge') },
+  { key: 'automatisation', href: '#/automatisation', label: 'Agents et IA', short: 'Agents', icon: 'sparkles', show: () => true },
+  { key: 'securite', href: '#/securite', label: 'Sécurité et audit', short: 'Sécurité', icon: 'lock', show: (m) => can(m, 'audit.read') },
+];
+/** What each role reaches with one thumb tap (bottom bar on phones). */
+const PRIMARY: Record<string, string[]> = {
+  accueil: ['home', 'patients', 'urgences', 'taches'],
+  ioa: ['home', 'urgences', 'patients', 'lits'],
+  infirmier: ['home', 'service', 'lits', 'taches'],
+  medecin: ['home', 'urgences', 'service', 'taches'],
+  secretaire: ['home', 'patients', 'service', 'taches'],
+  gestionnaire_lits: ['home', 'lits', 'service', 'taches'],
+  identitovigilance: ['home', 'identitovigilance', 'patients', 'taches'],
+  dim: ['home', 'service', 'patients', 'automatisation'],
+  rssi: ['home', 'securite', 'automatisation', 'taches'],
+};
+const TITLES: Record<string, string> = { '': 'Accueil', taches: 'Mes tâches', patients: 'Patients', sejours: 'Séjour', documents: 'Document', urgences: 'Urgences', service: 'Service', lits: 'Lits et flux', identitovigilance: 'Identitovigilance', automatisation: 'Agents et IA', securite: 'Sécurité' };
+const isActive = (href: string, path: string) => (href === '#/' ? path === '/' : `#${path}`.startsWith(href) || (href === '#/patients' && path.startsWith('/sejours')));
+
+/* ---------------- Login ---------------- */
+
 function Login({ onLogged }: { onLogged: () => void }) {
   const users = useApi<{ username: string; display_name: string; role: string; roleLabel: string; unit: string | null }[]>('/api/demo-users');
+  const [pending, setPending] = useState<string | null>(null);
+  const [manual, setManual] = useState(false);
   const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('demo');
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    setBusy(true);
-    try { await api('/api/login', 'POST', { username, password }); onLogged(); } catch (e) { toastError(e); } finally { setBusy(false); }
+  const [password, setPassword] = useState('');
+  const login = async (u: string, p: string) => {
+    setPending(u);
+    try { await api('/api/login', 'POST', { username: u, password: p }); onLogged(); } catch (e) { toastError(e); } finally { setPending(null); }
   };
   return (
     <div className="login">
-      <div className="login-box">
-        <div className="row">
-          <img src="/favicon.svg" width={40} height={40} alt="" />
-          <div><h1>Plateforme hospitalière unifiée</h1><p className="sub">Preuve de concept — un seul dossier, des tâches administratives automatisées, une IA souveraine.</p></div>
+      <div className="login-hero">
+        <div className="row" style={{ position: 'relative', zIndex: 1 }}>
+          <span className="logo" style={{ background: 'rgba(255,255,255,.18)', boxShadow: 'none' }}><Icon name="hospital" size={20} /></span>
+          <b>Plateforme hospitalière</b>
         </div>
-        <div className="alert info" style={{ marginTop: 14 }}>
-          Démonstration : choisissez un profil (mot de passe <b>demo</b>). En production, la connexion se fait par <b>Pro Santé Connect</b> (e-CPS ou carte CPS), conformément à la PGSSI-S. Toutes les données sont fictives ; la démonstration en ligne se réinitialise régulièrement.
+        <h1>Moins d'administratif,<br />plus de soin.</h1>
+        <p>Un dossier unique, des documents pré-remplis, des agents qui préparent le travail répétitif et une IA souveraine hébergée à l'hôpital.</p>
+        <div className="points">
+          <div><Icon name="userPlus" />Identité saisie une seule fois, réutilisée partout</div>
+          <div><Icon name="sparkles" />Agents et IA Mistral, toujours validés par un professionnel</div>
+          <div><Icon name="bed" />Lits et flux en temps réel, prêts pour les lits connectés</div>
+          <div><Icon name="shield" />Chiffrement par enregistrement, accès tracés et vérifiables</div>
         </div>
-        <div className="personas">
-          {users.data?.map((u) => (
-            <button key={u.username} className={`persona ${username === u.username ? 'on' : ''}`} onClick={() => setUsername(u.username)} onDoubleClick={() => { setUsername(u.username); }}>
-              <b>{u.display_name}</b>
-              <span>{u.roleLabel}{u.unit ? ` · ${u.unit}` : ''}</span>
-            </button>
-          ))}
+      </div>
+      <div className="login-main">
+        <div className="login-card">
+          <h2 style={{ fontSize: 19 }}>Choisissez un profil de démonstration</h2>
+          <p className="muted small" style={{ marginTop: 6 }}>Un appui suffit. Données entièrement fictives ; la démonstration en ligne se réinitialise régulièrement. En production, la connexion passe par Pro Santé Connect (e-CPS ou carte CPS).</p>
+          <div className="personas">
+            {!users.data && <div className="row" style={{ padding: 12 }}><Spinner /><span className="muted small">Chargement des profils…</span></div>}
+            {users.data?.map((u) => (
+              <button key={u.username} className="persona" disabled={Boolean(pending)} onClick={() => void login(u.username, 'demo')}>
+                <Avatar name={u.display_name} />
+                <div className="pm" style={{ minWidth: 0 }}><b>{u.display_name}</b><span>{u.roleLabel}{u.unit ? ` · ${u.unit}` : ''}</span></div>
+                <span className="go">{pending === u.username ? <Spinner /> : <Icon name="chevronRight" size={18} />}</span>
+              </button>
+            ))}
+          </div>
+          <button className="btn ghost small" onClick={() => setManual(!manual)}><Icon name="key" size={16} />Connexion avec identifiant</button>
+          {manual && (
+            <form className="stack" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); void login(username, password); }}>
+              <input placeholder="Identifiant" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" />
+              <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+              <button className="btn primary" disabled={!username || Boolean(pending)}>Se connecter</button>
+            </form>
+          )}
         </div>
-        <form className="row" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-          <input style={{ maxWidth: 220 }} placeholder="Identifiant" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
-          <input style={{ maxWidth: 220 }} type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-          <button className="btn" disabled={!username || busy}>Se connecter</button>
-        </form>
       </div>
       <Toaster />
     </div>
   );
 }
 
-function Nav({ me, path }: { me: Me; path: string }) {
-  const tasks = useApi<any[]>('/api/tasks', [path]);
-  const items: [string, string, boolean, number?][] = [
-    ['#/', 'Accueil', true, tasks.data?.length],
-    ['#/patients', 'Patients et admissions', can(me, 'patient.read')],
-    ['#/urgences', 'Urgences', can(me, 'patient.read') && (me.unit === 'URG' || me.unit === null) && me.role !== 'rssi'],
-    ['#/service', 'Patients du service', can(me, 'patient.read') && me.role !== 'accueil'],
-    ['#/lits', 'Lits et flux', can(me, 'bed.read')],
-    ['#/identitovigilance', 'Identitovigilance', can(me, 'patient.merge')],
-    ['#/automatisation', 'Automatisation et IA', true],
-    ['#/securite', 'Sécurité et audit', can(me, 'audit.read')],
-  ];
-  return (
-    <nav className="nav">
-      {items.filter((i) => i[2]).map(([href, label, , count]) => {
-        const active = href === '#/' ? path === '/' : `#${path}`.startsWith(href);
-        return <a key={href} href={href} className={active ? 'active' : ''}>{label}{count ? <span className="count">{count}</span> : null}</a>;
-      })}
-    </nav>
-  );
-}
+/* ---------------- Home ---------------- */
+
+const ROLE_ACTIONS: Record<string, [string, string, IconName][]> = {
+  accueil: [['#/patients/nouveau', 'Nouvelle admission', 'userPlus'], ['#/urgences', 'Urgences', 'siren']],
+  ioa: [['#/urgences', 'Tableau des urgences', 'siren'], ['#/patients/nouveau', 'Admettre', 'userPlus']],
+  infirmier: [['#/service', 'Mes patients', 'stethoscope'], ['#/lits', 'Lits', 'bed']],
+  medecin: [['#/urgences', 'Urgences', 'siren'], ['#/service', 'Mon service', 'stethoscope']],
+  secretaire: [['#/taches', 'Courriers à traiter', 'file'], ['#/patients', 'Patients', 'users']],
+  gestionnaire_lits: [['#/lits', 'Carte des lits', 'bed'], ['#/service', 'Services', 'stethoscope']],
+  identitovigilance: [['#/identitovigilance', 'Doublons', 'merge'], ['#/patients', 'Patients', 'users']],
+  dim: [['#/service', 'Séjours', 'stethoscope'], ['#/automatisation', 'Agents', 'sparkles']],
+  rssi: [['#/securite', 'Journal d\'audit', 'lock'], ['#/automatisation', 'Agents', 'sparkles']],
+};
 
 function Home({ me }: { me: Me }) {
   const m = useApi<any>('/api/metrics');
   const cap = useApi<any>(can(me, 'bed.read') ? '/api/beds/capacity' : null);
+  const wf = useApi<any[]>('/api/workflows');
   const d = m.data;
-  const libres = cap.data?.units.reduce((a: number, u: any) => a + u.libres, 0);
-  const ouverts = cap.data?.units.reduce((a: number, u: any) => a + u.ouverts, 0);
+  const hour = new Date().getHours();
+  const d0 = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const today = d0.charAt(0).toUpperCase() + d0.slice(1);
   return (
     <>
-      <div className="topbar">
-        <div><h1>Bonjour {me.display_name.split(' ')[0]}</h1><p className="sub">{me.roleLabel}{me.unit ? ` · ${me.unit}` : ''} — {me.hospital}</p></div>
-      </div>
+      <section className="hero">
+        <div className="xs" style={{ opacity: .85, position: 'relative' }}>{today}</div>
+        <h1 style={{ position: 'relative' }}>{hour < 18 ? 'Bonjour' : 'Bonsoir'} {me.display_name.split(' ')[0]}</h1>
+        <p style={{ position: 'relative' }}>{me.roleLabel}{me.unit ? ` · ${me.unit}` : ''} — {me.hospital}</p>
+        <div className="hero-actions">
+          {(ROLE_ACTIONS[me.role] ?? []).map(([h, l, ic], i) => <a key={h} className={`btn ${i === 0 ? 'solid' : ''}`} href={h}><Icon name={ic} size={18} />{l}</a>)}
+        </div>
+      </section>
       {d && (
-        <div className="tiles">
-          <div className="tile" title="Champs d'identité, de couverture et de séjour réutilisés automatiquement dans les documents au lieu d'être ressaisis"><div className="v">{d.fieldsReused}</div><div className="l">saisies évitées (champs pré-remplis)</div></div>
-          <div className="tile"><div className="v">{d.documentsGenerated}</div><div className="l">documents générés depuis le dossier</div></div>
-          <div className="tile" title="Obligation de remise le jour de la sortie (art. R1112-1-2 CSP)"><div className="v">{d.lettersSameDayRate ?? '—'}{d.lettersSameDayRate !== null ? ' %' : ''}</div><div className="l">lettres de liaison remises le jour J</div></div>
-          <div className="tile"><div className="v">{d.insQualifiedRate ?? '—'} %</div><div className="l">identités qualifiées (INS)</div></div>
-          <div className="tile"><div className="v">{d.openDuplicates}</div><div className="l">doublons suspectés à traiter</div></div>
-          {libres !== undefined && <div className="tile"><div className="v">{libres}/{ouverts}</div><div className="l">lits libres / lits ouverts</div></div>}
-          <div className="tile" title="Délai moyen entre le départ du patient et le lit de nouveau disponible"><div className="v">{d.bedTurnaroundMinutes ?? '—'} min</div><div className="l">délai départ → lit prêt</div></div>
-          <div className="tile"><div className="v">{d.automationRuns}</div><div className="l">actions automatisées tracées</div></div>
+        <div className="stats">
+          <Stat icon="zap" value={d.fieldsReused} label="saisies évitées (champs pré-remplis)" title="Champs réutilisés automatiquement dans les documents au lieu d'être ressaisis" />
+          <Stat icon="file" tone="accent" value={d.documentsGenerated} label="documents générés depuis le dossier" />
+          <Stat icon="send" tone="ok" value={d.lettersSameDayRate !== null ? `${d.lettersSameDayRate} %` : '—'} label="lettres de liaison remises le jour J" title="Obligation de remise le jour de la sortie (art. R1112-1-2 CSP)" />
+          <Stat icon="shield" tone="ok" value={`${d.insQualifiedRate ?? '—'} %`} label="identités qualifiées (INS)" />
+          <Stat icon="merge" tone={d.openDuplicates ? 'warn' : undefined} value={d.openDuplicates} label="doublons suspectés à traiter" />
+          <Stat icon="clock" value={d.bedTurnaroundMinutes !== null ? `${d.bedTurnaroundMinutes} min` : '—'} label="délai départ → lit prêt" />
+          <Stat icon="activity" tone="accent" value={d.automationRuns} label="actions automatisées tracées" />
+          <Stat icon="users" value={d.activeStays} label="séjours en cours" />
         </div>
       )}
-      <div className="grid2">
-        <Card title="Mes tâches" actions={<a href="#/automatisation" className="small">Voir l'activité des agents</a>}>
-          <TasksList me={me} />
-        </Card>
-        <QuickActions me={me} />
+      <div className="grid-side">
+        <div>
+          <Card title="Mes tâches" icon="tasks" actions={<a className="btn ghost small" href="#/taches">Tout voir</a>}>
+            <TasksList me={me} limit={6} />
+          </Card>
+        </div>
+        <div>
+          {cap.data && (
+            <Card title="Occupation des lits" icon="bed" actions={<a className="btn ghost small" href="#/lits">Carte</a>}>
+              {cap.data.units.map((u: any) => {
+                const total = Math.max(1, u.ouverts);
+                const seg = (n: number, c: string) => <i style={{ width: `${(n / total) * 100}%`, background: c }} />;
+                return (
+                  <div key={u.unit} style={{ marginBottom: 14 }}>
+                    <div className="row" style={{ marginBottom: 6 }}><b className="small">{u.name}</b><span className="spacer" /><span className="small muted"><b style={{ color: 'var(--libre)' }}>{u.libres}</b> libres / {u.ouverts}</span></div>
+                    <div className="bar">{seg(u.occupes + u.reserves, BED_COLOR.occupe)}{seg(u.sortiesPrevues, BED_COLOR.sortie_prevue)}{seg(u.liberes + u.nettoyage, BED_COLOR.nettoyage)}</div>
+                  </div>
+                );
+              })}
+              <div className="legend"><span><i style={{ background: BED_COLOR.occupe }} />Occupés</span><span><i style={{ background: BED_COLOR.sortie_prevue }} />Sorties prévues</span><span><i style={{ background: BED_COLOR.nettoyage }} />À nettoyer</span><span><i style={{ background: '#e9eef5' }} />Libres</span></div>
+            </Card>
+          )}
+          <Card title="Activité des agents" icon="sparkles" actions={<a className="btn ghost small" href="#/automatisation">Détail</a>}>
+            {wf.data?.length ? wf.data.slice(0, 5).map((r) => (
+              <div key={r.id} className="task">
+                <span className="li-ic" style={{ width: 34, height: 34, background: 'var(--accent-soft)', color: 'var(--accent)' }}><Icon name="zap" size={16} /></span>
+                <div className="body"><div className="t small">{r.workflow}</div><div className="detail">{r.steps.map((s: any) => s.step).join(' → ')}</div></div>
+                <span className="xs muted">{fmtTime(r.at)}</span>
+              </div>
+            )) : <Empty>Aucune action pour le moment.</Empty>}
+          </Card>
+        </div>
       </div>
     </>
   );
 }
 
-function QuickActions({ me }: { me: Me }) {
-  const wf = useApi<any[]>('/api/workflows');
-  const actions: [string, string, boolean][] = [
-    ['#/patients/nouveau', 'Admettre un patient (carte Vitale, saisie assistée)', can(me, 'patient.write')],
-    ['#/urgences', 'Tableau des urgences', can(me, 'patient.read') && (me.unit === 'URG' || me.unit === null)],
-    ['#/service', 'Patients de mon service', can(me, 'clinical.read')],
-    ['#/lits', 'Carte des lits et flotte connectée', can(me, 'bed.read')],
-    ['#/identitovigilance', 'Traiter les doublons', can(me, 'patient.merge')],
-    ['#/securite', 'Vérifier le journal d\'audit', can(me, 'audit.read')],
-  ];
+/* ---------------- Shell ---------------- */
+
+function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const { path, parts } = useRoute();
+  const tasks = useApi<any[]>('/api/tasks', [path]);
+  const [more, setMore] = useState(false);
+  useEffect(() => setMore(false), [path]);
+  const items = NAV.filter((n) => n.show(me));
+  const primaryKeys = (PRIMARY[me.role] ?? ['home']).filter((k) => items.some((i) => i.key === k)).slice(0, 4);
+  const primary = primaryKeys.map((k) => items.find((i) => i.key === k)!);
+  const rest = items.filter((i) => !primaryKeys.includes(i.key));
+  const count = tasks.data?.length ?? 0;
+  const badge = (key: string) => (key === 'taches' || key === 'home') && count ? count : 0;
+
+  let page;
+  const [a, b] = parts;
+  if (!a) page = <Home me={me} />;
+  else if (a === 'taches') page = <TasksPage me={me} />;
+  else if (a === 'patients' && b) page = <PatientPage me={me} id={b} key={b} />;
+  else if (a === 'patients') page = <PatientsPage me={me} />;
+  else if (a === 'sejours' && b) page = <EncounterPage me={me} id={b} key={b} />;
+  else if (a === 'documents' && b) page = <DocumentPage me={me} id={b} key={b} />;
+  else if (a === 'urgences') page = <BoardPage me={me} unit="URG" />;
+  else if (a === 'service') page = <BoardPage me={me} unit={b ?? (me.unit && me.unit !== 'URG' ? me.unit : 'MED')} chooser key={b ?? 'default'} />;
+  else if (a === 'lits') page = <BedsPage me={me} />;
+  else if (a === 'identitovigilance') page = <IdentityVigilancePage me={me} />;
+  else if (a === 'automatisation') page = <AutomationPage me={me} />;
+  else if (a === 'securite') page = <SecurityPage me={me} />;
+  else page = <Empty icon="alert">Page introuvable.</Empty>;
+
+  const deep = ['sejours', 'documents'].includes(a ?? '') || (a === 'patients' && b);
   return (
-    <div>
-      <Card title="Accès rapides">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {actions.filter((a) => a[2]).map(([h, l]) => <a key={h} className="btn ghost" href={h}>{l}</a>)}
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand"><span className="logo"><Icon name="hospital" size={19} /></span><div>Plateforme hospitalière<small>{me.hospital}</small></div></div>
+        <nav className="nav">
+          {items.map((n) => (
+            <a key={n.key} href={n.href} className={isActive(n.href, path) ? 'active' : ''}>
+              <Icon name={n.icon} size={19} /><span className="label">{n.label}</span>{badge(n.key) && n.key === 'taches' ? <span className="count">{badge(n.key)}</span> : null}
+            </a>
+          ))}
+        </nav>
+        <div className="side-user">
+          <Avatar name={me.display_name} size="sm" />
+          <div className="um" style={{ minWidth: 0 }}><b>{me.display_name}</b><span>{me.roleLabel}{me.unit ? ` · ${me.unit}` : ''}</span></div>
+          <button onClick={onLogout} title="Se déconnecter" aria-label="Se déconnecter"><Icon name="logout" size={18} /></button>
         </div>
-      </Card>
-      <Card title="Dernières actions automatisées">
-        {wf.data?.length ? wf.data.slice(0, 6).map((r) => (
-          <div key={r.id} className="small" style={{ marginBottom: 8 }}>
-            <b>{r.workflow}</b> <span className="muted">· {fmtDateTime(r.at)}</span>
-            <div className="muted">{r.steps.map((s: any) => s.step).join(' → ')}</div>
+      </aside>
+
+      <header className="topbar">
+        {deep ? <button className="iconbtn" onClick={() => history.back()} aria-label="Retour"><Icon name="chevronLeft" /></button> : <span className="logo"><Icon name="hospital" size={18} /></span>}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="title">{TITLES[a ?? ''] ?? 'Plateforme'}</div>
+          <div className="sub">{me.hospital}</div>
+        </div>
+        <button className="iconbtn" onClick={() => setMore(true)} aria-label="Compte et menu"><Avatar name={me.display_name} size="sm" /></button>
+      </header>
+
+      <main className="content">{page}</main>
+
+      <nav className="bottomnav" aria-label="Navigation principale">
+        {primary.map((n) => (
+          <a key={n.key} href={n.href} className={isActive(n.href, path) ? 'active' : ''}>
+            <Icon name={n.icon} size={22} />{n.short}{badge(n.key) && n.key === 'taches' ? <span className="dot">{badge(n.key)}</span> : null}
+          </a>
+        ))}
+        <button onClick={() => setMore(true)} aria-label="Plus"><Icon name="grid" size={22} />Plus</button>
+      </nav>
+
+      {more && (
+        <Modal title="Menu" onClose={() => setMore(false)}>
+          <div className="row" style={{ marginBottom: 14 }}>
+            <Avatar name={me.display_name} size="lg" />
+            <div><b>{me.display_name}</b><div className="small muted">{me.roleLabel}{me.unit ? ` · ${me.unit}` : ''}</div></div>
           </div>
-        )) : <Empty>Aucune action pour le moment.</Empty>}
-      </Card>
+          <div className="list">
+            {(rest.length ? rest : items).map((n) => <a key={n.key} className="li click" href={n.href}><span className="li-ic"><Icon name={n.icon} size={19} /></span><div className="body"><div className="t">{n.label}</div></div><Icon name="chevronRight" size={18} className="chev" /></a>)}
+          </div>
+          <button className="btn ghost block" style={{ marginTop: 14 }} onClick={onLogout}><Icon name="logout" size={18} />Se déconnecter</button>
+        </Modal>
+      )}
+      <Toaster />
     </div>
   );
 }
@@ -133,47 +265,22 @@ function QuickActions({ me }: { me: Me }) {
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
-  const { path, parts } = useRoute();
   const loadMe = async () => {
-    try { setMe(await api<Me>('/api/me')); } catch { setMe(null); } finally { setChecked(true); }
+    try { setMe(await api<Me>('/api/me')); return true; } catch { setMe(null); return false; } finally { setChecked(true); }
   };
   useEffect(() => { void loadMe(); }, []);
   useEffect(() => {
-    const f = () => setMe(null);
+    const f = () => { setMe((cur) => { if (cur) setTimeout(() => toast('Session expirée : reconnectez-vous.'), 50); return null; }); };
     window.addEventListener('shf:logout', f);
     return () => window.removeEventListener('shf:logout', f);
   }, []);
-  if (!checked) return null;
-  if (!me) return <Login onLogged={() => { go('/'); void loadMe(); }} />;
-
-  let page;
-  const [a, b] = parts;
-  if (!a) page = <Home me={me} />;
-  else if (a === 'patients' && b) page = <PatientPage me={me} id={b} key={b} />;
-  else if (a === 'patients') page = <PatientsPage me={me} />;
-  else if (a === 'sejours' && b) page = <EncounterPage me={me} id={b} key={b} />;
-  else if (a === 'documents' && b) page = <DocumentPage me={me} id={b} key={b} />;
-  else if (a === 'urgences') page = <BoardPage me={me} unit="URG" />;
-  else if (a === 'service') page = <BoardPage me={me} unit={b ?? me.unit ?? 'MED'} chooser />;
-  else if (a === 'lits') page = <BedsPage me={me} />;
-  else if (a === 'identitovigilance') page = <IdentityVigilancePage me={me} />;
-  else if (a === 'automatisation') page = <AutomationPage me={me} />;
-  else if (a === 'securite') page = <SecurityPage me={me} />;
-  else page = <Empty>Page introuvable.</Empty>;
-
-  return (
-    <div className="layout">
-      <aside className="side">
-        <div className="brand"><img className="brand-logo" src="/favicon.svg" alt="" /><div>Plateforme hospitalière<small>{me.hospital}</small></div></div>
-        <Nav me={me} path={path} />
-        <div className="side-foot">
-          <div><b>{me.display_name}</b></div>
-          <div>{me.roleLabel}{me.unit ? ` · ${me.unit}` : ''}</div>
-          <button className="btn ghost small" style={{ marginTop: 8 }} onClick={async () => { await api('/api/logout', 'POST', {}).catch(() => {}); setMe(null); go('/'); }}>Se déconnecter</button>
-        </div>
-      </aside>
-      <main className="main">{page}</main>
-      <Toaster />
-    </div>
-  );
+  if (!checked) return <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center' }}><Spinner /></div>;
+  if (!me) {
+    return <Login onLogged={async () => {
+      go('/');
+      if (!(await loadMe())) toastError(new Error('Connexion réussie mais session introuvable : réessayez dans un instant.'));
+    }} />;
+  }
+  const logout = async () => { await api('/api/logout', 'POST', {}).catch(() => {}); setMe(null); go('/'); };
+  return <Shell me={me} onLogout={logout} />;
 }

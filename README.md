@@ -2,7 +2,7 @@
 
 A sovereign, AI-assisted platform for French hospitals. It takes repetitive administrative work off caregivers (doctors, nurses, medical secretaries, admissions staff) so they can spend their time on patients.
 
-**Live demo:** https://systeme-hospitalier-francais.vercel.app (demo accounts, password `demo`). Hosted on Vercel (Paris region). The demo data lives in the function's temporary storage and resets itself when a new instance starts.
+**Live demo:** https://systeme-hospitalier-francais.vercel.app. Tap a demo profile to log in. It is hosted on Vercel (Paris region), designed mobile-first, and installable as an app from the browser menu ("Add to Home Screen").
 
 > **Proof of concept.** All data is fictitious. National services (INSi, SESAM-Vitale, CDRi, MSSanté, DMP, ROR) are **simulated** behind the same contracts as the real services. Nothing here is certified for production use with real patient data.
 
@@ -43,6 +43,7 @@ Other commands:
 ```bash
 npm run dev          # API with auto-restart + Vite hot reload on http://localhost:5173
 npm test             # automated tests (encryption, identity, audit, AI safeguards, devices)
+npm run check:replication   # multi-instance replication check (no external service needed)
 npm run typecheck
 npm run seed         # reset the demo data
 ```
@@ -55,6 +56,35 @@ npm run seed         # reset the demo data
 4. **`lits`**: *Lits et flux*. Press a simulated bed button on an occupied bed (conflict task), discharge, then press again (cleaning → available). Pair a new device in *Flotte connectée*. Publish capacity to the ROR.
 5. **`idv`**: *Identitovigilance*. Merge the planted duplicate.
 6. **`rssi`**: *Sécurité et audit*. Verify the audit chain and see every access, refusal and break-the-glass.
+
+## Mobile first
+
+The interface is designed for phones first, because staff mostly use their phone on the ward, and it also works on desktop.
+
+- **Navigation:** on phones, a bottom tab bar holds each role's four most-used sections, with a "Plus" sheet for the rest. On desktop, a sidebar shows every section.
+- **Touch layout:** lists become touch-friendly cards, dialogs open as bottom sheets, and inputs never trigger zoom. Main actions are pinned within thumb reach.
+- **Bed board:** on phones it is a tappable grid of beds grouped by room. On desktop it is a floor plan.
+- **Installable app (PWA):** the manifest, icons and a minimal service worker let staff add the app to their home screen. The service worker caches static files only and never stores patient data.
+
+## Hosting on serverless platforms (Vercel)
+
+Vercel runs the server as several short-lived instances with no shared disk. If each instance had its own database, sessions and patients would differ between requests: you log in on one instance, and the next request lands on another that has never heard of you.
+
+The platform solves this with a shared write log in Redis (`server/src/replication.ts`):
+
+1. Each instance keeps a fast local SQLite copy.
+2. Each API request takes a short global lock and replays the log entries it has not applied yet.
+3. The request runs, and its writes are recorded exactly (SQL plus parameters).
+4. The writes are appended to the log before the response is sent.
+
+Every instance therefore converges to the same database, including the tamper-evident audit chain. When the log grows too long, the demo resets automatically. `npm run check:replication` proves it end to end with three local instances and an in-memory Redis.
+
+Configuration (environment variables):
+
+| Variable | Purpose |
+|---|---|
+| `REDIS_URL` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`) | Shared Redis, created automatically when a Redis database from the Vercel Marketplace is connected to the project. Without it, the platform runs on a single local database, which is right for one server. |
+| `SHF_KEYRING` | Encryption keyring shared by all instances (JSON). Production would use an HSM / KMS held by the hospital. |
 
 ## Sovereign AI: Mistral, hosted in the hospital
 
