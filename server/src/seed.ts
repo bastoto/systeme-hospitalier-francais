@@ -1,7 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { config } from './config.ts';
 import { db, get, now, run } from './db.ts';
 import { hashPassword } from './auth.ts';
 import { emit } from './events.ts';
@@ -55,11 +52,9 @@ function layout(unit: string, prefix: string, count: number, bedsPerRoom: number
 }
 
 function wipe() {
-  for (const t of ['device_nonces', 'devices', 'bed_events', 'outbox', 'workflow_runs', 'tasks', 'documents', 'clinical_items', 'movements', 'access_grants', 'coverages', 'beds', 'rooms', 'encounters', 'units', 'patients', 'sessions', 'users', 'audit_log', 'counters']) {
+  for (const t of ['sim_devices', 'device_nonces', 'devices', 'bed_events', 'outbox', 'workflow_runs', 'tasks', 'documents', 'clinical_items', 'movements', 'access_grants', 'coverages', 'beds', 'rooms', 'encounters', 'units', 'patients', 'sessions', 'users', 'audit_log', 'counters']) {
     db.exec(`DELETE FROM ${t}`);
   }
-  const sim = path.join(config.dataDir, 'simulated-devices.json');
-  if (fs.existsSync(sim)) fs.rmSync(sim);
 }
 
 const SYS = 'initialisation';
@@ -91,10 +86,11 @@ function clin(patientId: string, encId: string, kind: string, data: Record<strin
 export async function seed() {
   wipe();
   const ids: Record<string, string> = {};
+  const demoHash = hashPassword(DEMO_PASSWORD); // one hash for the shared public demo password: faster start-up
   for (const [username, name, role, unit, rpps] of USERS) {
     const id = crypto.randomUUID();
     ids[username] = id;
-    run('INSERT INTO users(id, username, display_name, role, unit, rpps, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)', id, username, name, role, unit, rpps, hashPassword(DEMO_PASSWORD), now());
+    run('INSERT INTO users(id, username, display_name, role, unit, rpps, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)', id, username, name, role, unit, rpps, demoHash, now());
   }
   urg.id = ids['dr.urg']; med.id = ids['dr.med'];
   const drUrg = { id: ids['dr.urg'], role: 'Médecin' };

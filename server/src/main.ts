@@ -4,11 +4,16 @@ import type Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import { config } from './config.ts';
-import { get } from './db.ts';
+import { get, startRecording, stopRecording } from './db.ts';
 import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
 import './workflows.ts';
-import { seedIfEmpty } from './seed.ts';
+import { seed, seedIfEmpty } from './seed.ts';
+import { acquireLock, isEmpty, publish, releaseLock, replicationOn, syncFromLog } from './replication.ts';
+
+declare module 'fastify' {
+  interface FastifyRequest { lockToken?: string }
+}
 
 /**
  * Builds the platform synchronously (the Fastify factory is injected by the entrypoint, server.ts).
@@ -16,7 +21,10 @@ import { seedIfEmpty } from './seed.ts';
  */
 export function buildApp(createFastify: typeof Fastify) {
 console.log('  Démarrage de la plateforme…');
-const ready = seedIfEmpty().catch((e) => { console.error('Échec de l\'initialisation', e); throw e; });
+// Without replication the local database is the only one: seed it once at start-up.
+// With replication, seeding happens inside the first request, under the global lock.
+const ready = replicationOn ? Promise.resolve() : seedIfEmpty().catch((e) => { console.error('Échec de l\'initialisation', e); throw e; });
+if (replicationOn) console.log('  Réplication active (journal partagé Redis)');
 
 const app = createFastify({ logger: { level: config.production ? 'info' : 'warn' }, bodyLimit: 1_048_576, trustProxy: config.production });
 
@@ -34,6 +42,20 @@ const PUBLIC_ROUTES = ['/api/login', '/api/demo-users'];
 app.addHook('onRequest', async (req) => {
   await ready;
   if (!req.url.startsWith('/api/')) return;
+  if (replicationOn) {
+    req.lockToken = await acquireLock();
+    try {
+      await syncFromLog();
+      startRecording();
+      if (isEmpty()) await seed();
+    } catch (e) {
+      stopRecording();
+      await releaseLock(req.lockToken).catch(() => {});
+      req.lockToken = undefined;
+      console.error('Synchronisation impossible', e);
+      throw e instanceof HttpError ? e : new HttpError(503, 'Synchronisation des données impossible, réessayez.');
+    }
+  }
   req.user = sessionUser(req.cookies[COOKIE]) ?? undefined;
   const isDevice = DEVICE_ROUTES.some((r) => req.url.startsWith(r));
   // CSRF defence in depth (cookies are already SameSite=Strict): state-changing browser calls
@@ -56,8 +78,26 @@ app.addHook('onSend', async (req, reply, payload) => {
   reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   if (config.production) reply.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
+  await finishReplication(req);
   return payload;
 });
+
+// Safety net: release the lock even if the response was never sent (aborted request).
+app.addHook('onResponse', async (req) => { await finishReplication(req); });
+app.addHook('onRequestAbort', async (req) => { await finishReplication(req); });
+
+async function finishReplication(req: FastifyRequest) {
+  const token = req.lockToken;
+  if (!token) return;
+  req.lockToken = undefined;
+  try {
+    await publish(stopRecording());
+  } catch (e) {
+    console.error('Publication des écritures impossible', e);
+  } finally {
+    await releaseLock(token).catch((e) => console.error('Libération du verrou impossible', e));
+  }
+}
 
 app.setErrorHandler((err, req, reply) => {
   if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message });

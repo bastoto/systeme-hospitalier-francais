@@ -4,15 +4,68 @@ import { config } from './config.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
-export const db = new DatabaseSync(config.dbFile);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+/** The underlying connection. Writes made through it directly are NOT replicated. */
+export const raw = new DatabaseSync(config.dbFile);
+raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+
+/*
+ * Write recording, used for replication between serverless instances (see replication.ts).
+ * While recording is on, every write statement is captured with its exact parameters, so that
+ * replaying the same statements in the same order on another instance yields the same database.
+ */
+export type Recorded = { sql: string; params?: unknown[] };
+let recording: Recorded[] | null = null;
+export const startRecording = () => { recording = []; };
+export const stopRecording = (): Recorded[] => { const r = recording ?? []; recording = null; return r; };
+
+const statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+function prepared(sql: string) {
+  let st = statements.get(sql);
+  if (!st) { st = raw.prepare(sql); statements.set(sql, st); }
+  return st;
+}
+
+/** Same surface as DatabaseSync for what the code uses: prepare().run/get/all and exec. */
+export const db = {
+  prepare(sql: string) {
+    const st = prepared(sql);
+    return {
+      run: (...params: unknown[]) => {
+        const r = st.run(...(params as never[]));
+        recording?.push({ sql, params });
+        return r;
+      },
+      get: (...params: unknown[]) => st.get(...(params as never[])),
+      all: (...params: unknown[]) => st.all(...(params as never[])),
+    };
+  },
+  exec(sql: string) {
+    raw.exec(sql);
+    recording?.push({ sql });
+  },
+};
+
+/** Replays recorded statements (from another instance) in one transaction, without re-recording. */
+export function applyRecorded(batch: Recorded[]) {
+  raw.exec('BEGIN IMMEDIATE');
+  try {
+    for (const r of batch) {
+      if (r.params) prepared(r.sql).run(...(r.params as never[]));
+      else raw.exec(r.sql);
+    }
+    raw.exec('COMMIT');
+  } catch (e) {
+    raw.exec('ROLLBACK');
+    throw e;
+  }
+}
 
 /*
  * Data model. Every column holding personal health data is sealed (envelope encryption,
  * columns suffixed _enc). Clear-text columns hold only identifiers, statuses, timestamps and
  * keyed blind indexes (suffix _bidx) used for search.
  */
-db.exec(`
+raw.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
   role TEXT NOT NULL, unit TEXT, rpps TEXT, password_hash TEXT NOT NULL,
@@ -116,6 +169,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   detail TEXT, ip TEXT, prev_hash TEXT NOT NULL, hash TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sim_devices (serial TEXT PRIMARY KEY, kind TEXT NOT NULL, code TEXT, secret_enc TEXT);
 `);
 
 export const now = () => new Date().toISOString();
@@ -127,13 +181,15 @@ export function nextCounter(name: string): number {
 }
 
 export function tx<T>(fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+  raw.exec('BEGIN IMMEDIATE');
+  const mark = recording?.length ?? 0;
   try {
     const r = fn();
-    db.exec('COMMIT');
+    raw.exec('COMMIT');
     return r;
   } catch (e) {
-    db.exec('ROLLBACK');
+    raw.exec('ROLLBACK');
+    if (recording) recording.length = mark; // rolled-back writes must not be replicated
     throw e;
   }
 }

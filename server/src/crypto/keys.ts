@@ -17,6 +17,12 @@ let ring: Keyring | null = null;
 
 function load(): Keyring {
   if (ring) return ring;
+  // Several instances (serverless hosting) must share the same keys: provided by the host's
+  // secret store as SHF_KEYRING. In production this would be an HSM / KMS held by the hospital.
+  if (process.env.SHF_KEYRING) {
+    ring = JSON.parse(process.env.SHF_KEYRING) as Keyring;
+    return ring;
+  }
   if (fs.existsSync(config.keyringFile)) {
     ring = JSON.parse(fs.readFileSync(config.keyringFile, 'utf8')) as Keyring;
     return ring;

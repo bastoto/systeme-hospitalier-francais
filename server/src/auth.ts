@@ -65,7 +65,8 @@ export function sessionUser(token: string | undefined): User | null {
     run('DELETE FROM sessions WHERE token_hash = ?', s.token_hash);
     return null;
   }
-  run('UPDATE sessions SET last_seen = ? WHERE token_hash = ?', t, s.token_hash);
+  // Refresh at most once a minute: keeps the idle timeout accurate without a write per request.
+  if (t - s.last_seen > 60_000) run('UPDATE sessions SET last_seen = ? WHERE token_hash = ?', t, s.token_hash);
   return get<User>('SELECT id, username, display_name, role, unit, rpps FROM users WHERE id = ? AND active = 1', s.user_id) ?? null;
 }
 
