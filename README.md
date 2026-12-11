@@ -43,8 +43,9 @@ Other commands:
 ```bash
 npm run dev          # API with auto-restart + Vite hot reload on http://localhost:5173
 npm test             # automated tests (encryption, identity, audit, AI safeguards, devices)
-npm run check:replication   # multi-instance replication check over the REST API (no external service needed)
-node scripts/replication-check.mjs --tcp   # same check over the native Redis protocol (REDIS_URL)
+npm run check:replication                  # multi-instance replication check with a local Turso stand-in (no account needed)
+node scripts/replication-check.mjs --redis # same check with Redis over its REST API
+node scripts/replication-check.mjs --tcp   # same check with Redis over its native protocol (REDIS_URL)
 npm run typecheck
 npm run seed         # reset the demo data
 ```
@@ -71,20 +72,24 @@ The interface is designed for phones first, because staff mostly use their phone
 
 Vercel runs the server as several short-lived instances with no shared disk. If each instance had its own database, sessions and patients would differ between requests: you log in on one instance, and the next request lands on another that has never heard of you.
 
-The platform solves this with a shared write log in Redis (`server/src/replication.ts`):
+The platform solves this with a shared, durable write log (`server/src/replication.ts`), stored in **Turso** (libSQL, the hosted SQLite that matches the platform's own database) or, alternatively, in Redis:
 
 1. Each instance keeps a fast local SQLite copy.
 2. Each API request takes a short global lock and replays the log entries it has not applied yet.
 3. The request runs, and its writes are recorded exactly (SQL plus parameters).
 4. The writes are appended to the log before the response is sent.
 
-Every instance therefore converges to the same database, including the tamper-evident audit chain. When the log grows too long, the demo resets automatically. `npm run check:replication` proves it end to end with three local instances and an in-memory Redis.
+Every instance therefore converges to the same database, including the tamper-evident audit chain, and the data survives restarts. When the log grows too long, the demo resets automatically. `npm run check:replication` proves it end to end with three local instances and a local server speaking Turso's HTTP protocol.
+
+For real deployments, libSQL can also be self-hosted (`sqld`, open source) on certified health-data (HDS) infrastructure inside the hospital, keeping the same code.
 
 Configuration (environment variables):
 
 | Variable | Purpose |
 |---|---|
-| `REDIS_URL` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`) | Shared Redis, created automatically when a Redis database from the Vercel Marketplace is connected to the project. Without it, the platform runs on a single local database, which is right for one server. |
+| `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (preferred) | Shared Turso / libSQL database. Any variable holding a `libsql://` URL is also detected, with its `…AUTH_TOKEN` under the same prefix. |
+| `REDIS_URL`, or `KV_REST_API_URL` + `KV_REST_API_TOKEN` | Alternative: shared Redis. |
+| *(none of the above)* | The platform runs on a single local database, which is right for one server. |
 | `SHF_KEYRING` | Encryption keyring shared by all instances (JSON). Production would use an HSM / KMS held by the hospital. |
 
 ## Sovereign AI: Mistral, hosted in the hospital

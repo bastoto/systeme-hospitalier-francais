@@ -9,7 +9,7 @@ import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
 import './workflows.ts';
 import { seed, seedIfEmpty } from './seed.ts';
-import { acquireLock, isEmpty, publish, releaseLock, replicationOn, syncFromLog } from './replication.ts';
+import { acquireLock, isEmpty, publish, releaseLock, replicationKind, replicationOn, syncFromLog } from './replication.ts';
 
 declare module 'fastify' {
   interface FastifyRequest { lockToken?: string }
@@ -24,7 +24,7 @@ console.log('  Démarrage de la plateforme…');
 // Without replication the local database is the only one: seed it once at start-up.
 // With replication, seeding happens inside the first request, under the global lock.
 const ready = replicationOn ? Promise.resolve() : seedIfEmpty().catch((e) => { console.error('Échec de l\'initialisation', e); throw e; });
-if (replicationOn) console.log('  Réplication active (journal partagé Redis)');
+if (replicationOn) console.log(`  Réplication active (journal partagé : ${replicationKind})`);
 
 const app = createFastify({ logger: { level: config.production ? 'info' : 'warn' }, bodyLimit: 1_048_576, trustProxy: config.production });
 

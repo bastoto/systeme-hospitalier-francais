@@ -1,9 +1,10 @@
 // End-to-end check of multi-instance replication, without any external service:
-// starts an in-memory Redis, two platform instances, writes through one, reads through the
-// other, then starts a third instance from an empty disk and checks that it rebuilds the same
-// state from the shared log.
-//   node scripts/replication-check.mjs         Redis reached through the REST API (KV_REST_API_URL)
-//   node scripts/replication-check.mjs --tcp   Redis reached through the native protocol (REDIS_URL)
+// starts a local stand-in for the shared store, two platform instances, writes through one,
+// reads through the other, then starts a third instance from an empty disk and checks that it
+// rebuilds the same state from the shared log.
+//   node scripts/replication-check.mjs           Turso / libSQL over HTTP (TURSO_DATABASE_URL), the default
+//   node scripts/replication-check.mjs --redis   Redis through the REST API (KV_REST_API_URL)
+//   node scripts/replication-check.mjs --tcp     Redis through the native protocol (REDIS_URL)
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,10 +12,12 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = path.resolve(import.meta.dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shf-repl-'));
 const tcp = process.argv.includes('--tcp');
+const turso = !tcp && !process.argv.includes('--redis');
 const procs = [];
 const fail = (m) => { console.error('ÉCHEC :', m); cleanup(1); };
 function cleanup(code = 0) { for (const p of procs) p.kill(); setTimeout(() => process.exit(code), 300); }
@@ -67,7 +70,65 @@ function decode(buf) { // one command (array of bulk strings) or null if incompl
   return { args, rest: buf.subarray(pos) };
 }
 
-const redis = tcp
+/* ---------- Local libSQL server speaking Turso's HTTP protocol (Hrana v2 pipeline) ---------- */
+const libsql = new DatabaseSync(path.join(tmp, 'turso.db'));
+const toValue = (v) => (v === null || v === undefined ? { type: 'null' } : typeof v === 'number' ? (Number.isInteger(v) ? { type: 'integer', value: String(v) } : { type: 'float', value: v }) : typeof v === 'bigint' ? { type: 'integer', value: String(v) } : typeof v === 'string' ? { type: 'text', value: v } : { type: 'blob', base64: Buffer.from(v).toString('base64') });
+const fromValue = (a) => (a.type === 'null' ? null : a.type === 'integer' ? Number(a.value) : a.type === 'float' ? a.value : a.type === 'text' ? a.value : Buffer.from(a.base64, 'base64'));
+// Each client "stream" (identified by a baton) can register SQL texts and refer to them by id.
+const streams = new Map();
+let sqls = new Map();
+function runStmt(stmt) {
+  const sql = stmt.sql ?? sqls.get(stmt.sql_id);
+  if (typeof sql !== 'string') throw new Error(`SQL inconnu (id ${stmt.sql_id})`);
+  const st = libsql.prepare(sql);
+  const args = (stmt.args ?? []).map(fromValue);
+  if (/^\s*(select|with|pragma)/i.test(sql) || /returning/i.test(sql)) {
+    const rows = st.all(...args);
+    const cols = rows.length ? Object.keys(rows[0]).map((name) => ({ name })) : [];
+    return { cols, rows: rows.map((r) => Object.values(r).map(toValue)), affected_row_count: 0, last_insert_rowid: null };
+  }
+  const r = st.run(...args);
+  return { cols: [], rows: [], affected_row_count: Number(r.changes), last_insert_rowid: String(r.lastInsertRowid) };
+}
+function runBatch(steps) {
+  const results = [], errors = [];
+  const cond = (c) => (!c ? true : c.type === 'ok' ? results[c.step] != null : c.type === 'error' ? errors[c.step] != null : c.type === 'not' ? !cond(c.cond) : c.type === 'and' ? c.conds.every(cond) : c.type === 'or' ? c.conds.some(cond) : c.type === 'is_autocommit' ? !libsql.isTransaction : true);
+  steps.forEach((s, i) => {
+    results[i] = null; errors[i] = null;
+    if (!cond(s.condition)) return;
+    try { results[i] = runStmt(s.stmt); } catch (e) { errors[i] = { message: e.message }; }
+  });
+  return { step_results: results, step_errors: errors };
+}
+const tursoServer = http.createServer((req, res) => {
+  let b = '';
+  req.on('data', (c) => (b += c));
+  req.on('end', () => {
+    if (req.method === 'GET') { res.end('{}'); return; }
+    const body = JSON.parse(b);
+    if (body.baton && !streams.has(body.baton)) { res.statusCode = 400; res.end(JSON.stringify({ message: 'baton inconnu' })); return; }
+    sqls = body.baton ? streams.get(body.baton) : new Map();
+    if (body.baton) streams.delete(body.baton);
+    let closed = false;
+    const results = body.requests.map((r) => {
+      try {
+        if (r.type === 'execute') return { type: 'ok', response: { type: 'execute', result: runStmt(r.stmt) } };
+        if (r.type === 'batch') return { type: 'ok', response: { type: 'batch', result: runBatch(r.batch.steps) } };
+        if (r.type === 'store_sql') { sqls.set(r.sql_id, r.sql); return { type: 'ok', response: { type: 'store_sql' } }; }
+        if (r.type === 'close_sql') { sqls.delete(r.sql_id); return { type: 'ok', response: { type: 'close_sql' } }; }
+        if (r.type === 'close') { closed = true; return { type: 'ok', response: { type: 'close' } }; }
+        if (r.type === 'get_autocommit') return { type: 'ok', response: { type: 'get_autocommit', is_autocommit: !libsql.isTransaction } };
+        return { type: 'error', error: { message: `unsupported ${r.type}` } };
+      } catch (e) { return { type: 'error', error: { message: e.message } }; }
+    });
+    let baton = null;
+    if (!closed) { baton = crypto.randomBytes(8).toString('hex'); streams.set(baton, sqls); }
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ baton, base_url: null, results }));
+  });
+});
+
+const redis = turso ? tursoServer : tcp
   ? net.createServer((sock) => {
       let buf = Buffer.alloc(0);
       sock.on('error', () => {}); // instances are killed at the end of the check
@@ -87,15 +148,16 @@ const redis = tcp
     });
 await new Promise((r) => redis.listen(0, '127.0.0.1', r));
 const port = redis.address().port;
-const redisEnv = tcp ? { REDIS_URL: `redis://127.0.0.1:${port}` } : { KV_REST_API_URL: `http://127.0.0.1:${port}`, KV_REST_API_TOKEN: 'test' };
-console.log(`Transport testé : ${tcp ? 'REDIS_URL (protocole natif)' : 'API REST'}`);
+const redisEnv = turso ? { TURSO_DATABASE_URL: `http://127.0.0.1:${port}`, TURSO_AUTH_TOKEN: 'test' }
+  : tcp ? { REDIS_URL: `redis://127.0.0.1:${port}` } : { KV_REST_API_URL: `http://127.0.0.1:${port}`, KV_REST_API_TOKEN: 'test' };
+console.log(`Magasin partagé testé : ${turso ? 'Turso / libSQL (HTTP)' : tcp ? 'Redis, protocole natif (REDIS_URL)' : 'Redis, API REST'}`);
 
 /* ---------- Platform instances ---------- */
 const keyring = JSON.stringify({ active: 'k1', keys: { k1: crypto.randomBytes(32).toString('base64') }, root: crypto.randomBytes(32).toString('base64') });
 
 async function instance(name, p) {
   const proc = spawn(process.execPath, ['server.ts'], {
-    cwd: root, stdio: 'ignore',
+    cwd: root, stdio: process.env.DEBUG ? 'inherit' : 'ignore',
     env: { ...process.env, PORT: String(p), DATA_DIR: path.join(tmp, name), SHF_KEYRING: keyring, ...redisEnv },
   });
   procs.push(proc);
@@ -112,12 +174,16 @@ async function call(base, who, method, url, body) {
   return { status: r.status, json: await r.json().catch(() => null) };
 }
 
-const offset = tcp ? 10 : 0;
+const offset = turso ? 20 : tcp ? 10 : 0;
 const A = await instance('A', 3201 + offset);
 const B = await instance('B', 3202 + offset);
 await call(A, 'u', 'POST', '/api/login', { username: 'accueil', password: 'demo' });
 const mixed = await Promise.all(Array.from({ length: 20 }, (_, i) => call(i % 2 ? A : B, 'u', 'GET', '/api/me')));
-if (mixed.some((r) => r.status !== 200)) fail('session non reconnue sur une autre instance');
+if (mixed.some((r) => r.status !== 200)) {
+  console.error(mixed.map((r) => `${r.status} ${r.status !== 200 ? JSON.stringify(r.json) : ''}`).join('\n'));
+  fail('session non reconnue sur une autre instance');
+  await new Promise(() => {});
+}
 console.log('✓ session créée sur A reconnue sur A et B (20 requêtes parallèles)');
 const created = await call(B, 'u', 'POST', '/api/patients', { identity: { birthName: 'REPLICA', givenNames: 'Test', sex: 'F', birthDate: '1990-01-02' }, source: 'saisie' });
 const onA = await call(A, 'u', 'GET', `/api/patients/${created.json.patient.id}`);
