@@ -10,7 +10,7 @@ dist/
 build/
 data/
 web/dist/
-public/
+/public/
 .vercel/
 build/
 server/src/generated/
