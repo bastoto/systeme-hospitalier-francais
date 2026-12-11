@@ -399,3 +399,9 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .cmp { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 380px; }
 .cmp th, .cmp td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .cmp th { font-size: 12px; color: var(--muted); background: var(--surface-2); font-weight: 650; }
+
+/* Floor tabs + view switch: one row on desktop, two rows on phones */
+.floorbar { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.floorbar .floors { flex: 1; min-width: 0; }
+.floorbar .tabs { margin-bottom: 0; }
+@media (max-width: 767px) { .floorbar { flex-wrap: wrap; } .floorbar .floors { flex: 1 1 100%; } .floorbar .seg { margin-left: auto; } }

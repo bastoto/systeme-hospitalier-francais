@@ -9,9 +9,9 @@ import { audit } from './audit.ts';
 
 export const ROLES = {
   accueil: { label: "Agent d'accueil / bureau des entrées", perms: ['patient.read', 'patient.write', 'coverage.write', 'encounter.create', 'document.admin', 'bed.read'] },
-  ioa: { label: "Infirmier(ère) d'accueil et d'orientation (IOA)", perms: ['patient.read', 'patient.write', 'encounter.create', 'encounter.triage', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'document.admin'] },
-  infirmier: { label: 'Infirmier(ère) de service', perms: ['patient.read', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'document.admin'] },
-  medecin: { label: 'Médecin', perms: ['patient.read', 'clinical.read', 'clinical.write', 'encounter.discharge', 'encounter.transfer', 'document.admin', 'document.clinical', 'document.validate', 'document.send', 'bed.read', 'ai.use'] },
+  ioa: { label: "Infirmier(ère) d'accueil et d'orientation (IOA)", perms: ['patient.read', 'patient.write', 'encounter.create', 'encounter.triage', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin'] },
+  infirmier: { label: 'Infirmier(ère) de service', perms: ['patient.read', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin'] },
+  medecin: { label: 'Médecin', perms: ['patient.read', 'clinical.read', 'clinical.write', 'encounter.discharge', 'encounter.transfer', 'document.admin', 'document.clinical', 'document.validate', 'document.send', 'bed.read', 'bed.update', 'bed.request', 'ai.use'] },
   secretaire: { label: 'Secrétaire médicale', perms: ['patient.read', 'document.admin', 'document.clinical', 'document.send', 'bed.read', 'ai.use'] },
   gestionnaire_lits: { label: 'Gestionnaire de lits / bed manager', perms: ['patient.read', 'bed.read', 'bed.update', 'bed.manage', 'device.manage', 'encounter.transfer'] },
   identitovigilance: { label: "Cellule d'identitovigilance", perms: ['patient.read', 'patient.write', 'patient.merge'] },

@@ -2,6 +2,23 @@ import { all, get, now, run } from '../db.ts';
 import { createTask, closeTasks } from './tasks.ts';
 import { publishRor } from './national.ts';
 import { displayName, getPatient } from './identity.ts';
+import { can, type User } from '../auth.ts';
+
+/*
+ * Who may place a patient in a bed. In French hospitals placement rights follow the care unit
+ * (service), which usually occupies a floor or a wing: a unit's staff place patients in their own
+ * unit; the bed manager (cellule de gestion des lits) places anywhere, including "hébergement"
+ * in another specialty; others (e.g. the emergency department sending a patient upstairs) request
+ * a bed, which the receiving unit or the bed manager validates.
+ */
+const UNIT_SCOPE: Record<string, string[]> = { URG: ['URG', 'UHCD'] }; // the ED team also runs the short-stay unit
+
+export function canPlace(user: User, bed: { unit: string }) {
+  if (can(user, 'bed.manage')) return true;
+  if (!can(user, 'bed.update') || !user.unit) return false;
+  return (UNIT_SCOPE[user.unit] ?? [user.unit]).includes(bed.unit);
+}
+export const canRequest = (user: User, bed: { unit: string }) => !canPlace(user, bed) && can(user, 'bed.request');
 
 /**
  * Bed and flow model. A "bed" is kept as distinct layers:
@@ -89,7 +106,7 @@ export function updateZone(bedId: string, zone: string) {
   }
 }
 
-export function listBeds(unit?: string) {
+export function listBeds(unit?: string, user?: User) {
   const beds = unit ? all<Bed>('SELECT * FROM beds WHERE unit = ? ORDER BY label', unit) : all<Bed>('SELECT * FROM beds ORDER BY unit, label');
   const devices = all<{ serial: string; bed_id: string; kind: string; battery: number | null; last_seen: string | null }>("SELECT serial, bed_id, kind, battery, last_seen FROM devices WHERE status = 'appaire'");
   return beds.map((b) => {
@@ -99,7 +116,7 @@ export function listBeds(unit?: string) {
       const p = e ? getPatient(e.patient_id) : null;
       if (p && e) occupant = { name: displayName(p.identity), ipp: p.ipp, encounterId: e.id, patientId: p.id };
     }
-    return { ...b, occupant, devices: devices.filter((d) => d.bed_id === b.id) };
+    return { ...b, occupant, devices: devices.filter((d) => d.bed_id === b.id), canPlace: user ? canPlace(user, b) : false, canRequest: user ? canRequest(user, b) : false };
   });
 }
 

@@ -150,4 +150,10 @@ export async function publish(batch: Recorded[]) {
   }
 }
 
+/** Starts a new epoch: the shared log is cleared and every instance rebuilds from scratch. */
+export async function resetShared() {
+  epoch = await store!.reset();
+  wipeLocal();
+}
+
 export const isEmpty = () => !(raw.prepare('SELECT 1 FROM users LIMIT 1').get());

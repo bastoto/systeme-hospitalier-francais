@@ -25,6 +25,7 @@ const USERS = [
   ['ide.med', 'Julien Fabre', 'infirmier', 'MED', null],
   ['dr.urg', 'Hélène Garnier', 'medecin', 'URG', '10000000017'],
   ['dr.med', 'Karim Haddad', 'medecin', 'MED', '10000000025'],
+  ['dr.cardio', 'Inès Mercier', 'medecin', 'CARDIO', '10000000041'],
   ['secretariat', 'Marion Blanc', 'secretaire', null, null],
   ['lits', 'Olivier Perrin', 'gestionnaire_lits', null, null],
   ['idv', 'Nathalie Colin', 'identitovigilance', null, null],
@@ -40,10 +41,10 @@ function layout(unit: string, prefix: string, count: number, bedsPerRoom: number
     const col = top ? i : i - perRow;
     const x = 20 + col * w, y = top ? 20 : 300, h = 170;
     const roomId = `${unit}-R${i + 1}`;
-    const label = kind === 'box' ? `Box ${i + 1}` : `${prefix}${String(i + 1).padStart(2, '0')}`;
+    const label = kind === 'box' ? `Box ${i + 1}` : prefix.endsWith(' ') ? `${prefix}${i + 1}` : `${prefix}${String(i + 1).padStart(2, '0')}`;
     run('INSERT INTO rooms(id, unit, label, x, y, w, h, zone_beacon) VALUES (?,?,?,?,?,?,?,?)', roomId, unit, label, x, y, w - 10, h, `BCN-${roomId}`);
     for (let b = 0; b < bedsPerRoom; b++) {
-      const bedLabel = kind === 'box' ? label : `${label}-${b === 0 ? 'P' : 'F'}`;
+      const bedLabel = kind === 'box' || bedsPerRoom === 1 ? label : `${label}-${b === 0 ? 'P' : 'F'}`;
       const bx = x + (bedsPerRoom === 1 ? (w - 10) / 2 - 30 : 20 + b * ((w - 10) / 2));
       run('INSERT INTO beds(id, unit, room_id, label, kind, status, status_since, x, y) VALUES (?,?,?,?,?,?,?,?,?)',
         `${unit}-B${i + 1}${bedsPerRoom > 1 ? String.fromCharCode(65 + b) : ''}`, unit, roomId, bedLabel, kind, 'libre', now(), Math.round(bx), y + 60);
@@ -98,10 +99,17 @@ export async function seed() {
   const ideMed = { id: ids['ide.med'], role: 'Infirmier(ère) de service' };
   const ideUrg = { id: ids['ide.urg'], role: 'Infirmier(ère) de service' };
 
-  run("INSERT INTO units(code, name, kind, floor, ror_id) VALUES ('URG', 'Urgences adultes', 'urgences', 'RDC', 'ROR-DEMO-URG'), ('MED', 'Médecine polyvalente', 'hospitalisation', '1er étage', 'ROR-DEMO-MED'), ('CHIR', 'Chirurgie orthopédique', 'hospitalisation', '2e étage', 'ROR-DEMO-CHIR')");
+  run(`INSERT INTO units(code, name, kind, floor, ror_id) VALUES
+    ('URG', 'Urgences adultes', 'urgences', 'RDC', 'ROR-DEMO-URG'),
+    ('UHCD', 'UHCD (courte durée)', 'hospitalisation', 'RDC', 'ROR-DEMO-UHCD'),
+    ('MED', 'Médecine polyvalente', 'hospitalisation', '1er étage', 'ROR-DEMO-MED'),
+    ('CHIR', 'Chirurgie orthopédique', 'hospitalisation', '2e étage', 'ROR-DEMO-CHIR'),
+    ('CARDIO', 'Cardiologie', 'hospitalisation', '3e étage', 'ROR-DEMO-CARDIO')`);
   layout('URG', 'Box ', 8, 1, 'box');
+  layout('UHCD', 'UHCD ', 6, 1, 'lit');
   layout('MED', 'Ch. 1', 8, 2, 'lit');
   layout('CHIR', 'Ch. 2', 6, 2, 'lit');
+  layout('CARDIO', 'Ch. 3', 6, 2, 'lit');
   for (let i = 1; i <= 4; i++) {
     run('INSERT INTO beds(id, unit, room_id, label, kind, status, status_since, x, y, zone) VALUES (?,?,?,?,?,?,?,?,?,?)', `URG-BR${i}`, 'URG', null, `Brancard ${i}`, 'brancard', 'libre', now(), 80 + i * 150, 230, 'Couloir urgences');
   }
@@ -177,6 +185,23 @@ export async function seed() {
   run('UPDATE beds SET status = ?, encounter_id = ?, status_since = ? WHERE id = ?', 'occupe', e6.id, now(), 'URG-BR2');
   run('UPDATE encounters SET bed_id = ? WHERE id = ?', 'URG-BR2', e6.id);
 
+  // Short-stay unit (UHCD): observation after a fall, from the emergency department.
+  const girard = createPatient({ birthName: 'GIRARD', givenNames: 'Élodie Marie', sex: 'F', birthDate: '1949-04-18', phone: '01 45 00 00 00', address: { line: '4 rue des Lilas', postalCode: '75020', city: 'Paris' }, gp: { name: 'Dr Paul Roche', mssante: 'paul.roche@demo.mssante.fr' } }, SYS, 'carte_vitale');
+  const e7 = createEncounter(girard.id, 'hospitalisation', 'UHCD', { reason: 'Surveillance après chute, traumatisme crânien léger' }, SYS);
+  backdate(e7.id, 14);
+  assignBed(e7.id, 'UHCD-B2', SYS);
+  clin(girard.id, e7.id, 'note', { title: 'Admission UHCD', text: 'Patiente de 77 ans sous anticoagulant, chute de sa hauteur, scanner cérébral normal. Surveillance neurologique 24 heures.' }, drUrg, 13);
+
+  // Cardiology (3rd floor).
+  const rousseau = createPatient({ birthName: 'ROUSSEAU', givenNames: 'Marcel André', sex: 'M', birthDate: '1946-08-02', phone: '01 43 00 00 00', address: { line: '19 boulevard Voltaire', postalCode: '75011', city: 'Paris' } }, SYS, 'carte_vitale');
+  const e8 = createEncounter(rousseau.id, 'hospitalisation', 'CARDIO', { reason: 'Insuffisance cardiaque décompensée' }, SYS);
+  backdate(e8.id, 40);
+  assignBed(e8.id, 'CARDIO-B2A', SYS);
+  const e9p = createPatient({ birthName: 'FONTAINE', givenNames: 'Jacqueline', sex: 'F', birthDate: '1952-01-27' }, SYS, 'carte_vitale');
+  const e9 = createEncounter(e9p.id, 'hospitalisation', 'CARDIO', { reason: 'Fibrillation atriale rapide' }, SYS);
+  backdate(e9.id, 20);
+  assignBed(e9.id, 'CARDIO-B4B', SYS);
+
   // Planted duplicate: a qualified identity, then the same person re-created in a hurry with a variant.
   const nguyen = fromCard('2', { phone: '06 55 44 33 22', gp: { name: 'Dr Omar Belkacem', city: 'Saint-Denis' } });
   saveCoverage(nguyen.patient, { amo: nguyen.card.amo, amc: null });
@@ -203,11 +228,16 @@ export async function seed() {
     simCollectSecret(d.serial);
   }
   simPowerOn('bouton_lit'); // one device waiting to be paired by the bed manager
+  run("INSERT INTO counters(name, value) VALUES ('seed_version', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", SEED_VERSION);
 }
+
+/** Bump when the demo data changes: running deployments then reset to the new demo data. */
+export const SEED_VERSION = 2;
+export const seedIsCurrent = () => (get<{ value: number }>("SELECT value FROM counters WHERE name = 'seed_version'")?.value ?? 0) === SEED_VERSION;
 
 export async function seedIfEmpty() {
   const n = get<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
-  if (n === 0) {
+  if (n === 0 || !seedIsCurrent()) {
     console.log('  Initialisation des données de démonstration…');
     await seed();
   }

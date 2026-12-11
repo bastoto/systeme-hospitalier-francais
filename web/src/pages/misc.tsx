@@ -7,13 +7,13 @@ import { can, type Me } from '../App.tsx';
 
 const TASK_ICON: Record<string, IconName> = {
   tri: 'siren', prise_en_charge: 'siren', droits: 'euro', doublon: 'merge', validation_lettre: 'file', lettre_manquante: 'alert', transport: 'send',
-  bionettoyage: 'broom', conflit_lit: 'alert', medecin_traitant: 'user',
+  bionettoyage: 'broom', conflit_lit: 'alert', medecin_traitant: 'user', demande_lit: 'bed',
 };
 
 function openTask(x: any) {
   if (x.kind === 'doublon') return go('/identitovigilance');
   if (['validation_lettre', 'transport'].includes(x.kind) && x.ref) return go(`/documents/${x.ref}`);
-  if (['bionettoyage', 'conflit_lit'].includes(x.kind)) return go('/lits');
+  if (['bionettoyage', 'conflit_lit', 'demande_lit'].includes(x.kind)) return go('/lits');
   if (x.encounter_id) return go(`/sejours/${x.encounter_id}`);
   if (x.patient_id) return go(`/patients/${x.patient_id}`);
 }

@@ -8,8 +8,8 @@ import { get, startRecording, stopRecording } from './db.ts';
 import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
 import './workflows.ts';
-import { seed, seedIfEmpty } from './seed.ts';
-import { isEmpty, lockAndSync, publishAndRelease, releaseLock, replicationKind, replicationOn } from './replication.ts';
+import { seed, seedIfEmpty, seedIsCurrent } from './seed.ts';
+import { isEmpty, lockAndSync, publishAndRelease, releaseLock, replicationKind, replicationOn, resetShared } from './replication.ts';
 
 declare module 'fastify' {
   interface FastifyRequest { lockToken?: string }
@@ -45,6 +45,8 @@ app.addHook('onRequest', async (req) => {
   if (replicationOn) {
     try {
       req.lockToken = await lockAndSync();
+      // A deployment with newer demo data resets the shared database once.
+      if (!isEmpty() && !seedIsCurrent()) await resetShared();
       startRecording();
       if (isEmpty()) await seed();
     } catch (e) {

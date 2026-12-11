@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, age, Avatar, BED_COLOR, BED_LABEL, Card, DOC_STATUS, Empty, ENC_STATUS, Field, fmtDateTime, go, Icon, IdStatus, ListItem, Modal, Runs, since, Spinner, toast, Tri, useApi, useBusy } from '../ui.tsx';
 import type { IconName } from '../icons.tsx';
 import { can, type Me } from '../App.tsx';
+import { BedPicker, bedPlace } from './beds.tsx';
 
 const KIND: Record<string, [string, IconName]> = {
   note: ['Notes et observations', 'file'], allergie: ['Allergies', 'alert'], traitement: ['Traitements', 'activity'], diagnostic: ['Diagnostics', 'stethoscope'], resultat: ['Résultats', 'list'], constantes: ['Constantes', 'activity'],
@@ -52,11 +53,10 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
 
 function Summary({ me, data, onDone }: { me: Me; data: any; onDone: (runs?: any[]) => void }) {
   const { encounter: e, identity: i } = data;
-  const beds = useApi<any[]>(can(me, 'bed.update') && e.status !== 'sorti' ? '/api/beds' : null);
-  const [bedId, setBedId] = useState('');
+  const [picking, setPicking] = useState(false);
   const { busy, run } = useBusy();
-  const free = (beds.data ?? []).filter((b) => b.status === 'libre' && (b.capacity_state === 'ouvert' || b.capacity_state === 'supplementaire'));
-  const assign = () => run(async () => { await api(`/api/encounters/${e.id}/bed`, 'POST', { bedId }); toast('Lit affecté'); onDone(); });
+  const unitOf = (code: string) => data.bedUnits?.find((u: any) => u.code === code);
+  const canChoose = (can(me, 'bed.update') || can(me, 'bed.request')) && e.status !== 'sorti';
   const discharge = () => run(async () => { const r = await api<any>(`/api/encounters/${e.id}/discharge`, 'POST', {}); toast('Sortie enregistrée'); onDone(r.runs); });
   return (
     <div className="grid2">
@@ -77,18 +77,18 @@ function Summary({ me, data, onDone }: { me: Me; data: any; onDone: (runs?: any[
         </Card>
       </div>
       <div>
-        {can(me, 'bed.update') && e.status !== 'sorti' && (
+        {(canChoose || data.bed) && (
           <Card title="Lit" icon="bed">
-            <p className="small muted">{data.bed ? `Actuellement : ${data.bed.label} (${BED_LABEL[data.bed.status]})` : 'Aucun lit affecté.'}</p>
-            <div className="row" style={{ flexWrap: 'nowrap' }}>
-              <select value={bedId} onChange={(x) => setBedId(x.target.value)}>
-                <option value="">Choisir un lit libre…</option>
-                {free.map((b) => <option key={b.id} value={b.id}>{b.unit} · {b.label}</option>)}
-              </select>
-              <button className="btn" disabled={!bedId || busy} onClick={assign}>Affecter</button>
-            </div>
+            {data.bed
+              ? <ListItem icon="pin" title={bedPlace(data.bed, unitOf(data.bed.unit))} sub={BED_LABEL[data.bed.status]} />
+              : <p className="small muted">Aucun lit affecté.</p>}
+            {data.pendingBed && (
+              <div className="alert info"><Icon name="send" size={18} /><div><b>Demande en attente</b> : {bedPlace(data.pendingBed, unitOf(data.pendingBed.unit))}. Le lit est réservé ; le gestionnaire de lits ou l'unité doit valider.</div></div>
+            )}
+            {canChoose && <button className="btn primary block" style={{ marginTop: 10 }} onClick={() => setPicking(true)}><Icon name="map" size={18} />{data.bed ? 'Changer de lit sur le plan' : 'Choisir un lit sur le plan'}</button>}
           </Card>
         )}
+        {picking && <BedPicker me={me} encounter={{ id: e.id, unit: e.unit, bedId: e.bedId }} patientName={data.patient.name} onClose={() => setPicking(false)} onDone={() => { setPicking(false); onDone(); }} />}
         <Card title="Mouvements" icon="activity" flush>
           <div className="list">{data.movements.map((m: any) => <ListItem key={m.id} icon={m.kind === 'sortie' ? 'door' : m.kind === 'admission' ? 'userPlus' : 'bed'} title={m.kind.replace('_', ' ')} sub={[m.from_unit, m.to_unit].filter(Boolean).join(' → ') + (m.bed_id ? ` · ${m.bed_id}` : '')} meta={<span className="xs muted">{fmtDateTime(m.at)}</span>} />)}</div>
         </Card>

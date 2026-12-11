@@ -55,9 +55,20 @@ npm run seed         # reset the demo data
 1. **`accueil`**: *Patients et admissions → Nouvelle admission*. Read a Carte Vitale or paste a referral letter into *Saisie assistée*. The duplicate warning appears live (try `NGUYEN`, born 25/07/1992). Create the record, then check the ID document and query INSi.
 2. **`ioa`**: *Urgences*. Triage the waiting patient without re-entering any identity.
 3. **`dr.urg`**: open MARTIN Claire → *Sortie*. Plan the discharge and watch the agents prepare every document. Open the *lettre de liaison*, inspect the cited sources and automatic checks, validate it, and see it sent by MSSanté and to the DMP.
-4. **`lits`**: *Lits et flux*. Press a simulated bed button on an occupied bed (conflict task), discharge, then press again (cleaning → available). Pair a new device in *Flotte connectée*. Publish capacity to the ROR.
-5. **`idv`**: *Identitovigilance*. Merge the planted duplicate.
-6. **`rssi`**: *Sécurité et audit*. Verify the audit chain and see every access, refusal and break-the-glass.
+4. **`dr.urg`**: open BENALI Yasmine (chest pain) → *Changer de lit sur le plan*. Switch to the 3rd floor: Cardiology beds are locked for the ED doctor, so *Demander ce lit* reserves the bed and alerts the bed manager. Log in as **`dr.cardio`** or **`lits`** to validate it from the bed plan.
+5. **`lits`**: *Lits et flux*. Press a simulated bed button on an occupied bed (conflict task), discharge, then press again (cleaning → available). Pair a new device in *Flotte connectée*. Publish capacity to the ROR.
+6. **`idv`**: *Identitovigilance*. Merge the planted duplicate.
+7. **`rssi`**: *Sécurité et audit*. Verify the audit chain and see every access, refusal and break-the-glass.
+
+## Bed placement rights
+
+The rights follow French practice:
+
+- **Own unit:** a unit's staff (nurses, the head nurse, the unit's doctors) place patients in their own unit's beds. The emergency team also runs the short-stay unit (UHCD).
+- **Bed manager:** places anywhere, including in another specialty's bed when the patient's own unit is full ("hébergement").
+- **Other units:** anyone else requests the bed. The bed is reserved, a task goes to the bed manager, and the bed manager or the receiving unit validates or refuses.
+
+Beds are chosen on the floor plan, with tabs to switch floors (RDC: Urgences and UHCD; 1st: Médecine; 2nd: Chirurgie; 3rd: Cardiologie).
 
 ## Mobile first
 

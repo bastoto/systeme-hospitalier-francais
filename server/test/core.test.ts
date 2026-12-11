@@ -133,3 +133,17 @@ test('device events require a valid signature, a fresh timestamp and a unique no
   const old = String(Date.now() - 120_000);
   assert.throws(() => ingestDeviceEvent({ serial: 'BTN-TEST01', ts: old, nonce: 'n2', signature: signEvent(secret, 'BTN-TEST01', old, 'n2', body) }, body), /Horodatage/);
 });
+
+test('bed placement follows the care unit; the bed manager places anywhere; others request', async () => {
+  const { canPlace, canRequest } = await import('../src/modules/beds.ts');
+  const user = (role: string, unit: string | null) => ({ id: 'u', username: 'u', display_name: 'U', role, unit, rpps: null }) as never;
+  const edDoctor = user('medecin', 'URG');
+  assert.ok(canPlace(edDoctor, { unit: 'URG' }));
+  assert.ok(canPlace(edDoctor, { unit: 'UHCD' }), 'the ED team runs the short-stay unit');
+  assert.ok(!canPlace(edDoctor, { unit: 'CARDIO' }));
+  assert.ok(canRequest(edDoctor, { unit: 'CARDIO' }));
+  assert.ok(canPlace(user('infirmier', 'MED'), { unit: 'MED' }));
+  assert.ok(!canPlace(user('infirmier', 'MED'), { unit: 'CHIR' }));
+  assert.ok(canPlace(user('gestionnaire_lits', null), { unit: 'CARDIO' }));
+  assert.ok(!canPlace(user('secretaire', null), { unit: 'MED' }) && !canRequest(user('secretaire', null), { unit: 'MED' }), 'no placement role, no request either');
+});

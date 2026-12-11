@@ -13,10 +13,10 @@ import { cdriLookup, demoCards, insiSearch, readCarteVitale } from './modules/na
 import { getCoverage, saveCoverage, type Coverage } from './modules/coverage.ts';
 import { activeEncounter, addClinical, assignBed, createEncounter, discharge, getEncounter, listClinical, listUnitEncounters, patientEncounters, planDischarge, retireClinical, triage, type DischargePlan } from './modules/encounters.ts';
 import { generateDocument, getDocument, listDocuments, templatesFor, updateSynthesis, validateDocument, type Synthesis } from './modules/documents.ts';
-import { capacityByUnit, getBed, listBeds, listRooms, publishCapacityToRor, setBedStatus, setCapacity, turnaroundMinutes, type BedStatus } from './modules/beds.ts';
+import { canPlace, canRequest, capacityByUnit, getBed, listBeds, listRooms, publishCapacityToRor, setBedStatus, setCapacity, turnaroundMinutes, type BedStatus } from './modules/beds.ts';
 import { confirmPairing, ingestDeviceEvent, listDevices, pairRequest, pairStatus, unpair } from './modules/devices.ts';
 import { simCollectSecret, simForget, simList, simPowerOn, simPress, simZone } from './modules/simulator.ts';
-import { completeTask, listTasks, taskCounts } from './modules/tasks.ts';
+import { closeTasks, completeTask, createTask, listTasks, taskCounts } from './modules/tasks.ts';
 import { aiStatus, checkSynthesis, draftDischargeSynthesis, extractIdentity } from './modules/ai.ts';
 import { countReuse } from './workflows.ts';
 
@@ -241,6 +241,8 @@ export function registerApi(app: FastifyInstance) {
       patient: summary(p), identity: p.identity, clinicalAccess: clinical,
       clinical: clinical ? listClinical(p.id, e.id) : [],
       bed: e.bedId ? getBed(e.bedId) : null,
+      pendingBed: get("SELECT * FROM beds WHERE status = 'reserve' AND encounter_id = ? AND (id != ? OR ? IS NULL)", e.id, e.bedId, e.bedId) ?? null,
+      bedUnits: all('SELECT code, name, floor FROM units'),
       movements: all('SELECT * FROM movements WHERE encounter_id = ? ORDER BY id', e.id),
       documents: listDocuments(p.id).filter((d: any) => d.encounter_id === e.id),
       templates: templatesFor(p.id, e.id),
@@ -263,8 +265,47 @@ export function registerApi(app: FastifyInstance) {
     const u = requirePerm(req, 'bed.update');
     const e = getEncounter((req.params as Body).id);
     if (!e) throw new HttpError(404, 'Séjour introuvable');
-    assignBed(e.id, String((req.body as Body).bedId), u.username);
-    trace(req, u, 'affectation_lit', e.patientId, String((req.body as Body).bedId));
+    const bedId = String((req.body as Body).bedId);
+    const bed = getBed(bedId);
+    if (!bed) throw new HttpError(404, 'Lit introuvable');
+    if (!canPlace(u, bed)) {
+      trace(req, u, 'refus:placement_hors_unite', e.patientId, bed.label);
+      throw new HttpError(403, `Ce lit dépend d'une autre unité (${bed.unit}) : demandez-le au gestionnaire de lits.`);
+    }
+    // A bed reserved for another stay is not available.
+    if (bed.status === 'reserve' && bed.encounter_id !== e.id) throw new HttpError(409, 'Lit réservé pour un autre patient');
+    assignBed(e.id, bedId, u.username);
+    closeTasks('demande_lit', bedId, u.username);
+    trace(req, u, 'affectation_lit', e.patientId, bed.label);
+    return { ok: true };
+  });
+
+  // Placement request in another unit: the bed is reserved and the bed manager (or the
+  // receiving unit) validates it.
+  app.post('/api/encounters/:id/bed-request', async (req) => {
+    const u = requirePerm(req, 'bed.request');
+    const e = getEncounter((req.params as Body).id);
+    if (!e) throw new HttpError(404, 'Séjour introuvable');
+    if (e.status === 'sorti') throw new HttpError(400, 'Séjour clôturé');
+    const bedId = String((req.body as Body).bedId);
+    const bed = getBed(bedId);
+    if (!bed) throw new HttpError(404, 'Lit introuvable');
+    if (!canRequest(u, bed)) throw new HttpError(400, 'Vous pouvez installer directement le patient dans ce lit.');
+    if (bed.status !== 'libre' || bed.capacity_state.startsWith('ferme')) throw new HttpError(409, `Lit ${bed.label} non disponible`);
+    // One pending request per stay: a previous reservation is released.
+    for (const old of all<{ id: string }>("SELECT id FROM beds WHERE status = 'reserve' AND encounter_id = ?", e.id)) {
+      setBedStatus(old.id, 'libre', 'utilisateur', u.username, 'demande remplacée');
+      closeTasks('demande_lit', old.id, u.username);
+    }
+    const p = getPatient(e.patientId)!;
+    const unit = get<{ name: string; floor: string }>('SELECT name, floor FROM units WHERE code = ?', bed.unit);
+    setBedStatus(bedId, 'reserve', 'utilisateur', u.username, `demande de placement par ${u.display_name} (${u.unit ?? 'transversal'})`, e.id);
+    createTask({
+      kind: 'demande_lit', role: 'gestionnaire_lits', priority: 'haute', patientId: e.patientId, encounterId: e.id, ref: bedId, by: u.username,
+      title: `Demande de lit : ${displayName(p.identity)} → ${bed.label} (${unit?.name ?? bed.unit}, ${unit?.floor ?? ''})`,
+      detail: `Demandée par ${u.display_name} (${u.unit ?? 'transversal'}) pour : ${e.data.reason}. Lit réservé en attendant : valider ou refuser sur le plan des lits.`,
+    });
+    trace(req, u, 'demande_lit', e.patientId, bed.label);
     return { ok: true };
   });
 
@@ -389,7 +430,7 @@ export function registerApi(app: FastifyInstance) {
   });
 
   /* ---------- Beds and flow ---------- */
-  app.get('/api/beds', async (req) => { requirePerm(req, 'bed.read'); return listBeds((req.query as Body).unit || undefined); });
+  app.get('/api/beds', async (req) => { const u = requirePerm(req, 'bed.read'); return listBeds((req.query as Body).unit || undefined, u); });
   app.get('/api/rooms', async (req) => { requirePerm(req, 'bed.read'); return listRooms((req.query as Body).unit || undefined); });
   app.get('/api/beds/capacity', async (req) => { requirePerm(req, 'bed.read'); return { units: capacityByUnit(), turnaroundMinutes: turnaroundMinutes() }; });
   app.get('/api/beds/:id/events', async (req) => { requirePerm(req, 'bed.read'); return all('SELECT * FROM bed_events WHERE bed_id = ? ORDER BY id DESC LIMIT 50', (req.params as Body).id); });
@@ -399,7 +440,12 @@ export function registerApi(app: FastifyInstance) {
     const to = String((req.body as Body).status) as BedStatus;
     if (to === 'occupe') throw new HttpError(400, 'L\'occupation se fait par affectation d\'un séjour');
     if (to === 'libere') throw new HttpError(400, 'La libération découle de la sortie du patient ou du bouton du lit');
-    return setBedStatus((req.params as Body).id, to, 'utilisateur', u.username, (req.body as Body).detail);
+    const bed = getBed((req.params as Body).id);
+    if (!bed) throw new HttpError(404, 'Lit introuvable');
+    if (!canPlace(u, bed)) throw new HttpError(403, `Lit d'une autre unité (${bed.unit}) : action réservée à l'unité ou au gestionnaire de lits.`);
+    const updated = setBedStatus(bed.id, to, 'utilisateur', u.username, (req.body as Body).detail);
+    if (bed.status === 'reserve' && to === 'libre') closeTasks('demande_lit', bed.id, u.username);
+    return updated;
   });
 
   app.post('/api/beds/:id/capacity', async (req) => {
