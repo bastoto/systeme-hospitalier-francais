@@ -17,6 +17,25 @@ export interface SharedStore {
   read(cursor: number): Promise<{ entries: string[]; cursor: number }>;
   append(entries: string[]): Promise<number>;
   reset(): Promise<string>;
+  /** Optional fast paths, one network round trip each (used when available). */
+  acquireAndRead?(token: string, ttlMs: number, cursor: number): Promise<{ acquired: boolean; epoch: string | null; entries: string[]; cursor: number; complete: boolean }>;
+  appendAndRelease?(entries: string[], token: string): Promise<number | null>;
+}
+
+const PAGE = 500;
+const GROUP_BYTES = 800_000;
+/** Splits log entries into groups small enough for one request each. */
+function groups(entries: string[]) {
+  const out: string[][] = [];
+  let cur: string[] = [];
+  let size = 0;
+  for (const e of entries) {
+    if (cur.length && size + e.length >= GROUP_BYTES) { out.push(cur); cur = []; size = 0; }
+    cur.push(e);
+    size += e.length;
+  }
+  if (cur.length) out.push(cur);
+  return out;
 }
 
 /* ---------------- Turso / libSQL ---------------- */
@@ -56,40 +75,64 @@ function tursoStore(url: string, token: string | undefined): SharedStore {
     return c;
   })().catch((e) => { ready = null; throw e; }));
 
-  return {
+  const lockSql = (tok: string, ttlMs: number): Sql => {
+    const now = Date.now();
+    return { sql: 'UPDATE shf_lock SET token = ?, expires_at = ? WHERE id = 1 AND (token IS NULL OR expires_at < ?)', args: [tok, now + ttlMs, now] };
+  };
+  const releaseSql = (tok: string): Sql => ({ sql: 'UPDATE shf_lock SET token = NULL, expires_at = 0 WHERE id = 1 AND token = ?', args: [tok] });
+  const epochSql = "SELECT value FROM shf_meta WHERE key = 'epoch'";
+  const pageSql = (cursor: number): Sql => ({ sql: `SELECT seq, batch FROM shf_log WHERE seq > ? ORDER BY seq LIMIT ${PAGE}`, args: [cursor] });
+  const insertSql = (e: string): Sql => ({ sql: 'INSERT INTO shf_log(batch) VALUES (?)', args: [e] });
+
+  const store: SharedStore = {
     kind: 'turso',
     async acquire(tok, ttlMs) {
-      const now = Date.now();
-      const r = await (await client()).execute({ sql: 'UPDATE shf_lock SET token = ?, expires_at = ? WHERE id = 1 AND (token IS NULL OR expires_at < ?)', args: [tok, now + ttlMs, now] });
-      return r.rowsAffected === 1;
+      return (await (await client()).execute(lockSql(tok, ttlMs))).rowsAffected === 1;
     },
     async release(tok) {
-      await (await client()).execute({ sql: 'UPDATE shf_lock SET token = NULL, expires_at = 0 WHERE id = 1 AND token = ?', args: [tok] });
+      await (await client()).execute(releaseSql(tok));
     },
     async epoch() {
-      const r = await (await client()).execute("SELECT value FROM shf_meta WHERE key = 'epoch'");
+      const r = await (await client()).execute(epochSql);
       return r.rows.length ? String(r.rows[0].value) : null;
     },
     async read(cursor) {
       const c = await client();
       const entries: string[] = [];
       for (;;) {
-        const r = await c.execute({ sql: 'SELECT seq, batch FROM shf_log WHERE seq > ? ORDER BY seq LIMIT 500', args: [cursor] });
+        const r = await c.execute(pageSql(cursor));
         for (const row of r.rows) { entries.push(String(row.batch)); cursor = Number(row.seq); }
-        if (r.rows.length < 500) return { entries, cursor };
+        if (r.rows.length < PAGE) return { entries, cursor };
       }
     },
     async append(entries) {
       const c = await client();
       let last = 0;
-      // Group inserts into requests of reasonable size.
-      for (let i = 0; i < entries.length;) {
-        const group: Sql[] = [];
-        let size = 0;
-        while (i < entries.length && (group.length === 0 || size + entries[i].length < 800_000)) { size += entries[i].length; group.push({ sql: 'INSERT INTO shf_log(batch) VALUES (?)', args: [entries[i]] }); i++; }
-        const res = await c.batch(group, 'write');
+      for (const g of groups(entries)) {
+        const res = await c.batch(g.map(insertSql), 'write');
         last = Number(res[res.length - 1].lastInsertRowid);
       }
+      return last;
+    },
+    // Lock, epoch and first page of new entries in one atomic request.
+    async acquireAndRead(tok, ttlMs, cursor) {
+      const [lock, ep, page] = await (await client()).batch([lockSql(tok, ttlMs), epochSql, pageSql(cursor)], 'write');
+      const entries: string[] = [];
+      for (const row of page.rows) { entries.push(String(row.batch)); cursor = Number(row.seq); }
+      return { acquired: lock.rowsAffected === 1, epoch: ep.rows.length ? String(ep.rows[0].value) : null, entries, cursor, complete: page.rows.length < PAGE };
+    },
+    // New entries and lock release in one atomic request (large writes are sent in several).
+    async appendAndRelease(entries, tok) {
+      const c = await client();
+      const gs = groups(entries);
+      let last: number | null = null;
+      for (let i = 0; i < gs.length - 1; i++) {
+        const res = await c.batch(gs[i].map(insertSql), 'write');
+        last = Number(res[res.length - 1].lastInsertRowid);
+      }
+      const tail = gs.length ? gs[gs.length - 1].map(insertSql) : [];
+      const res = await c.batch([...tail, releaseSql(tok)], 'write');
+      if (tail.length) last = Number(res[tail.length - 1].lastInsertRowid);
       return last;
     },
     async reset() {
@@ -102,6 +145,7 @@ function tursoStore(url: string, token: string | undefined): SharedStore {
       return String(res[2].rows[0].value);
     },
   };
+  return store;
 }
 
 /* ---------------- Redis ---------------- */

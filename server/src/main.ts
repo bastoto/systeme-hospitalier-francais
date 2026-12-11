@@ -9,7 +9,7 @@ import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
 import './workflows.ts';
 import { seed, seedIfEmpty } from './seed.ts';
-import { acquireLock, isEmpty, publish, releaseLock, replicationKind, replicationOn, syncFromLog } from './replication.ts';
+import { isEmpty, lockAndSync, publishAndRelease, releaseLock, replicationKind, replicationOn } from './replication.ts';
 
 declare module 'fastify' {
   interface FastifyRequest { lockToken?: string }
@@ -43,14 +43,13 @@ app.addHook('onRequest', async (req) => {
   await ready;
   if (!req.url.startsWith('/api/')) return;
   if (replicationOn) {
-    req.lockToken = await acquireLock();
     try {
-      await syncFromLog();
+      req.lockToken = await lockAndSync();
       startRecording();
       if (isEmpty()) await seed();
     } catch (e) {
       stopRecording();
-      await releaseLock(req.lockToken).catch(() => {});
+      if (req.lockToken) await releaseLock(req.lockToken).catch(() => {});
       req.lockToken = undefined;
       console.error('Synchronisation impossible', e);
       throw e instanceof HttpError ? e : new HttpError(503, 'Synchronisation des données impossible, réessayez.');
@@ -91,11 +90,9 @@ async function finishReplication(req: FastifyRequest) {
   if (!token) return;
   req.lockToken = undefined;
   try {
-    await publish(stopRecording());
+    await publishAndRelease(token, stopRecording());
   } catch (e) {
     console.error('Publication des écritures impossible', e);
-  } finally {
-    await releaseLock(token).catch((e) => console.error('Libération du verrou impossible', e));
   }
 }
 

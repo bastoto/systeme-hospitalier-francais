@@ -29,17 +29,78 @@ let epoch: string | null | undefined; // undefined: this instance has never sync
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function acquireLock(): Promise<string> {
+export const releaseLock = (token: string) => store!.release(token);
+
+/**
+ * Takes the global lock and brings the local copy up to date. With Turso this is a single
+ * round trip in the common case (lock, epoch and new entries read in one atomic request).
+ */
+export async function lockAndSync(): Promise<string> {
   const token = crypto.randomBytes(12).toString('hex');
   const deadline = Date.now() + 20_000;
   for (let i = 0; ; i++) {
-    if (await store!.acquire(token, LOCK_TTL_MS)) return token;
+    let acquired = false;
+    try {
+      if (store!.acquireAndRead) {
+        const r = await store!.acquireAndRead(token, LOCK_TTL_MS, cursor);
+        acquired = r.acquired;
+        if (acquired) {
+          if (r.epoch !== epoch) {
+            wipeLocal();
+            epoch = r.epoch;
+            applyEntries((await store!.read(0)));
+          } else {
+            applyEntries(r);
+            if (!r.complete) applyEntries(await store!.read(cursor));
+          }
+          await maybeReset();
+        }
+      } else if (await store!.acquire(token, LOCK_TTL_MS)) {
+        acquired = true;
+        await syncFromLog();
+      }
+    } catch (e) {
+      if (acquired) await releaseLock(token).catch(() => {});
+      epoch = undefined; // local copy may be partial: rebuild it next time
+      throw e;
+    }
+    if (acquired) return token;
     if (Date.now() > deadline) throw new HttpError(503, 'Plateforme momentanément occupée, réessayez.');
-    await sleep(Math.min(25 + i * 10, 120));
+    await sleep(Math.min(20 + i * 10, 100));
   }
 }
 
-export const releaseLock = (token: string) => store!.release(token);
+function applyEntries(r: { entries: string[]; cursor: number }) {
+  for (const e of r.entries) {
+    applyRecorded(JSON.parse(e) as Recorded[]);
+    applied++;
+  }
+  cursor = r.cursor;
+}
+
+async function maybeReset() {
+  if (applied > MAX_LOG_ENTRIES) {
+    epoch = await store!.reset();
+    wipeLocal();
+  }
+}
+
+/** Publishes this request's writes and releases the lock (one round trip with Turso). */
+export async function publishAndRelease(token: string, batch: Recorded[]) {
+  if (!store!.appendAndRelease) {
+    try { await publish(batch); } finally { await releaseLock(token); }
+    return;
+  }
+  const chunks = toChunks(batch);
+  try {
+    const c = await store!.appendAndRelease(chunks, token);
+    if (c !== null) { cursor = c; applied += chunks.length; }
+  } catch (e) {
+    epoch = undefined;
+    await releaseLock(token).catch(() => {});
+    throw e;
+  }
+}
 
 function wipeLocal() {
   const tables = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[];
@@ -57,21 +118,11 @@ export async function syncFromLog() {
     wipeLocal();
     epoch = current;
   }
-  const r = await store!.read(cursor);
-  for (const e of r.entries) {
-    applyRecorded(JSON.parse(e) as Recorded[]);
-    applied++;
-  }
-  cursor = r.cursor;
-  if (applied > MAX_LOG_ENTRIES) {
-    epoch = await store!.reset();
-    wipeLocal();
-  }
+  applyEntries(await store!.read(cursor));
+  await maybeReset();
 }
 
-/** Appends this request's writes to the shared log. Call with the lock held. */
-export async function publish(batch: Recorded[]) {
-  if (!batch.length) return;
+function toChunks(batch: Recorded[]) {
   const chunks: string[] = [];
   let current: Recorded[] = [];
   let size = 0;
@@ -82,6 +133,13 @@ export async function publish(batch: Recorded[]) {
     size += n;
   }
   if (current.length) chunks.push(JSON.stringify(current));
+  return chunks;
+}
+
+/** Appends this request's writes to the shared log. Call with the lock held. */
+export async function publish(batch: Recorded[]) {
+  if (!batch.length) return;
+  const chunks = toChunks(batch);
   try {
     cursor = await store!.append(chunks);
     applied += chunks.length;
