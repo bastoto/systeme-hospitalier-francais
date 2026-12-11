@@ -2,6 +2,8 @@
 
 A sovereign, AI-assisted platform for French hospitals. It takes repetitive administrative work off caregivers (doctors, nurses, medical secretaries, admissions staff) so they can spend their time on patients.
 
+**Live demo:** https://systeme-hospitalier-francais.vercel.app (demo accounts, password `demo`). Hosted on Vercel (Paris region). The demo data lives in the function's temporary storage and resets itself when a new instance starts.
+
 > **Proof of concept.** All data is fictitious. National services (INSi, SESAM-Vitale, CDRi, MSSanté, DMP, ROR) are **simulated** behind the same contracts as the real services. Nothing here is certified for production use with real patient data.
 
 ## Why
