@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>French hospital paperwork problems</title>
+<meta name="claude:search" content="A one-page briefing on the administrative problems French hospitals face, drawn from parliamentary, Cour des comptes, IGAS, HAS and regional audit reports, followed by a department-by-department plan to fix them with an AI-assisted hospital platform. It reads like a policy memo: seven root causes with key figures, a table of problems and fixes per department, and a phased build plan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: a printed briefing memo, one column, numbered root causes, then a scannable problem→fix table per department. */
+  --paper: #f7f8fa;
+  --ink: #17202b;
+  --muted: #5a6675;
+  --rule: #d9dfe6;
+  --accent: #0f5b78;
+  --accent-soft: #e2eef3;
+  --warn: #a4431b;
+  --warn-soft: #f8e9e1;
+  --ok: #2f6b3f;
+  --card: #ffffff;
+  --display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #12171d; --ink: #e6ebf0; --muted: #9aa7b4; --rule: #2c3540; --accent: #6fb7d3; --accent-soft: #1b2f38;
+    --warn: #e59a72; --warn-soft: #3a2419; --ok: #8fcf9d; --card: #182029; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #12171d; --ink: #e6ebf0; --muted: #9aa7b4; --rule: #2c3540; --accent: #6fb7d3; --accent-soft: #1b2f38;
+  --warn: #e59a72; --warn-soft: #3a2419; --ok: #8fcf9d; --card: #182029; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.55 var(--body); }
+main { max-width: 980px; margin: 0 auto; padding: 40px 20px 64px; display: grid; gap: 40px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.15; }
+h2 { font-size: 24px; display: flex; gap: 12px; align-items: baseline; }
+h2 .part { font: 600 12px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h3 { font-size: 17px; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lede { color: var(--muted); font-size: 16px; margin-top: 10px; }
+.meta { font-size: 13px; color: var(--muted); margin-top: 14px; }
+section { display: grid; gap: 18px; }
+.headline { background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--warn); padding: 18px 20px; border-radius: 6px; display: grid; gap: 8px; }
+.headline strong { font-family: var(--display); font-size: 19px; }
+.causes { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.causes li { background: var(--card); padding: 14px 18px; display: grid; grid-template-columns: 34px 1fr minmax(160px, 30%); gap: 14px; align-items: start; }
+.causes .n { font: 700 22px var(--display); color: var(--accent); }
+.causes .fig { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); border-left: 1px solid var(--rule); padding-left: 12px; }
+.causes .fig b { display: block; font: 700 22px var(--display); color: var(--warn); }
+.causes h3 { margin-bottom: 4px; }
+.causes p { font-size: 14px; }
+.wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 760px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+th { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td.dept { font-weight: 600; white-space: nowrap; }
+td.src { font-size: 12px; color: var(--muted); }
+.pill { display: inline-block; font: 600 11px var(--body); padding: 2px 7px; border-radius: 999px; margin-right: 4px; white-space: nowrap; }
+.p1 { background: var(--warn-soft); color: var(--warn); }
+.p2 { background: var(--accent-soft); color: var(--accent); }
+.p3 { background: var(--paper); color: var(--muted); border: 1px solid var(--rule); }
+.st { font-size: 11px; color: var(--ok); font-weight: 600; }
+.phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.phase { background: var(--card); border: 1px solid var(--rule); border-radius: 6px; padding: 16px; display: grid; gap: 8px; align-content: start; }
+.phase .when { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
+.phase ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 4px; }
+.rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; font-size: 14px; }
+.rules div { border-top: 1px solid var(--rule); padding-top: 8px; }
+.rules b { display: block; }
+.note { font-size: 13px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 14px; display: grid; gap: 6px; }
+@media (max-width: 720px) {
+  h1 { font-size: 27px; }
+  .causes li { grid-template-columns: 26px 1fr; }
+  .causes .fig { grid-column: 2; border-left: 0; padding-left: 0; }
+  .phases, .rules { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>French hospital paperwork problems, and how the platform fixes them</h1>
+  <p class="lede">What France's official reports say breaks in hospitals every day, department by department, and the plan to remove that work with a single record, automation agents and a self-hosted Mistral AI that drafts while professionals decide.</p>
+  <p class="meta">Sources: Sénat and Assemblée nationale inquiries, Cour des comptes and regional audit chambers (CRC), IGAS/IGF, government missions (Claris, Braun, Ségur), HAS, DREES, ANAP, ARS, and theses on named hospitals, 2017–2026. Full sourced report: <code>reports/French hospital issues in official reports.md</code>. December 2026.</p>
+</header>
+
+<section aria-labelledby="h-issues">
+  <h2 id="h-issues"><span class="part">Part 1</span>The known issues</h2>
+
+  <div class="headline">
+    <strong>The problem is not too many administrators.</strong>
+    <p>Administrative staff are about 10 % of public-hospital staff and medical secretaries about 3 % (Sénat 2022; Cour des comptes 2025). The reports document administrative work done by nurses, doctors and interns, carried by phone, fax and paper between applications that don't talk to each other, with the same facts re-keyed at every handoff. Nurses and care assistants spend more than 50 % of their time on tasks other than direct care (57 % measured at CHU de Bordeaux, Cour des comptes 2024).</p>
+  </div>
+
+  <ol class="causes">
+    <li><span class="n">1</span><div><h3>Too many applications, so everything is typed again</h3><p>80 to 300 applications per hospital. A patient's administrative path crosses "about ten places and as many applications" (Cour des comptes 2025).</p></div><div class="fig"><b>383</b>applications at CHU Grenoble-Alpes, 35 with no owner (CRC 2025)</div></li>
+    <li><span class="n">2</span><div><h3>Phone, fax and paper carry the critical handoffs</h3><p>Specialist opinions in the ED are requested by phone in 87 % of cases, and only half are then written in the record (GHICL Lille, 2020). In-utero transfers are still requested by fax in some regions.</p></div><div class="fig"><b>46 %</b>of calls to outpatient desks go unanswered (Cour des comptes 2019)</div></li>
+    <li><span class="n">3</span><div><h3>Searching for beds</h3><p>The most-cited daily irritant: 51 % of directors of nursing name it (Claris 2020). Available beds are declared by hand three times a day at Lariboisière. 30 % of bed managers don't know the next day's admissions.</p></div><div class="fig"><b>15 h+</b>wait for 1 patient in 10 when the ED must phone several wards (DREES 2026)</div></li>
+    <li><span class="n">4</span><div><h3>Bad data at the front door, repaired weeks later</h3><p>Desk staff untrained in billing, duplicate identities, wrong addresses. Bills leave 50 to 150 days after care against a 30-day norm. About €550 M a year of patient share goes unrecovered (IGF-IGAS 2025).</p></div><div class="fig"><b>80 %</b>of unpaid bills come from the ED at Villeneuve-Saint-Georges (CRC 2024)</div></li>
+    <li><span class="n">5</span><div><h3>Reporting filled in by hand</h3><p>More than 350 quality indicators, up to 70 records hand-audited per indicator, 200+ reporting requests a year. The national bed directory (ROR) is unreliable because it is typed in. CHU d'Angers put three nurses on it full time during Covid.</p></div><div class="fig"><b>350+</b>quality indicators (Cour des comptes 2026)</div></li>
+    <li><span class="n">6</span><div><h3>Nobody owns the waiting patient or the deadline</h3><p>At CH Hyères (2023 death), no professional was responsible for the waiting patient: the software needed a voluntary click. In theatres, 198 of 215 analysed reschedulings that went wrong were avoidable (HAS 2025). In psychiatry, missed legal deadlines free patients.</p></div><div class="fig"><b>63 %</b>of judge-ordered releases at one psychiatric hospital were for procedure errors (2018–2022)</div></li>
+    <li><span class="n">7</span><div><h3>Documents stuck in queues</h3><p>Only half of discharge letters leave on discharge day. At Colmar doctors rarely validated typed letters within two to three months; at Lille 20 % left after three months.</p></div><div class="fig"><b>66/100</b>national discharge-letter score; 51 % of hospitals satisfactory (HAS 2025)</div></li>
+  </ol>
+</section>
+
+<section aria-labelledby="h-plan">
+  <h2 id="h-plan"><span class="part">Part 2</span>The solutions, department by department</h2>
+  <p>Each fix is tied to the documented problem it removes. The expected effects are hypotheses a pilot hospital must measure, because the official reports contain almost no time-per-task measurements. <span class="pill p1">P1</span> build first, <span class="pill p2">P2</span> next, <span class="pill p3">P3</span> later. <span class="st">Built</span> means the proof of concept already has it.</p>
+
+  <div class="wrap">
+  <table>
+    <thead><tr><th>Department</th><th>Documented problem</th><th>Platform fix</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td class="dept">Urgences</td><td>No owner for waiting patients; opinions chased by phone; multi-call bed search</td><td><span class="pill p1">P1</span>Automatic patient owner and re-evaluation timers; tracked specialist-opinion requests; bed request with a destination list and refusal log <span class="st">Bed requests built</span></td><td class="src">IGAS Hyères 2024; DREES 2026</td></tr>
+      <tr><td class="dept">Wards &amp; discharge</td><td>7.9 % of bed-days unjustified, mostly waiting for a place; letters late; dozens of parallel placement requests</td><td><span class="pill p1">P1</span>Forecast discharge date with coded delay reasons; AI-drafted discharge letter validated by the doctor <span class="st">Built</span>; ViaTrajectoire request pre-filled and tracked</td><td class="src">ARS PACA 2026; HAS 2025; Cour 2026</td></tr>
+      <tr><td class="dept">Theatre</td><td>~10 % of operations cancelled; rescheduling loses the material order and the anticoagulant instruction</td><td><span class="pill p1">P1</span>Rescheduling clones the operation and re-triggers orders and instructions; patient reminders with acknowledgement; indicators from timestamps</td><td class="src">HAS 2025–2026; CRC Carcassonne</td></tr>
+      <tr><td class="dept">Critical care</td><td>Hand transcription where no ICU software exists (122 of 374 sites); bed directory fed by hand</td><td><span class="pill p1">P1</span>Bed directory (ROR) availability derived from bed status; <span class="pill p3">P3</span> monitor data validated, not retyped</td><td class="src">Cour des comptes / IGAS 2021</td></tr>
+      <tr><td class="dept">Imaging &amp; lab</td><td>Requests keyed twice for outsourced reading; wrong labels; blood orders phoned and walked</td><td><span class="pill p2">P2</span>Structured requests with context from the record; label and identity on every object; electronic blood-product orders</td><td class="src">ASNR 2025; ANSM 2023; CHU Toulouse</td></tr>
+      <tr><td class="dept">Pharmacy</td><td>Medication reconciliation done at discharge in only 35 % of hospitals; community pharmacist informed by fax or not at all</td><td><span class="pill p2">P2</span>Reconciliation workspace pre-loaded from the national record (DMP) and past stays; secure-messaging (MSSanté) notice to the pharmacist; no dosing advice</td><td class="src">HAS 2019</td></tr>
+      <tr><td class="dept">Transport</td><td>Only 17 % of transport prescriptions electronic; ordering by phone</td><td><span class="pill p1">P1</span>Transport e-prescription and ordering with timestamps <span class="st">Prescription built</span>; porter tasks created from events</td><td class="src">Cour 2026; AN report 5044</td></tr>
+      <tr><td class="dept">Outpatients</td><td>46 % of calls unanswered; 18 % no-shows at Carcassonne; letters typed weeks later</td><td><span class="pill p2">P2</span>One entry point, online pre-admission, reminders with one-click cancel and slot reuse, letter drafted from the note</td><td class="src">Cour 2019; CRC 2025</td></tr>
+      <tr><td class="dept">Oncology</td><td>Same data written three times (multidisciplinary-meeting form, care plan, GP letter); care plan reaches the GP in 42 % of cases</td><td><span class="pill p3">P3</span>Meeting file, care plan and GP letter generated from one entry; chemotherapy go-ahead queue prepared from results</td><td class="src">IGAS/IGESR 2020</td></tr>
+      <tr><td class="dept">Maternity</td><td>Birth data on six separate media; transfer requests by fax</td><td><span class="pill p3">P3</span>Birth data captured once (declaration, child health certificate, screening, coding); structured transfer requests</td><td class="src">ENP 2021; ARS CVL</td></tr>
+      <tr><td class="dept">Psychiatry</td><td>Certificates late or back-dated; register double-entered; releases for procedure defects</td><td><span class="pill p1">P1</span>Rules-based legal-deadline engine for involuntary care, isolation and restraint: checklists, hour-level clocks, court file, register derived automatically</td><td class="src">CGLPL 2024; commission 92, 2025</td></tr>
+      <tr><td class="dept">Admissions &amp; billing</td><td>Rejections above 8 % against a 1 % target; 6,000 returned letters a year; bills still printed</td><td><span class="pill p1">P1</span>Identity and rights checked at the door, nights included <span class="st">Built</span>; rejection worklist by cause; payment at discharge</td><td class="src">CRC IdF 2024; IGF-IGAS 2025</td></tr>
+      <tr><td class="dept">Coding (DIM)</td><td>664 stays not yet coded, worth €2.5 M (Carcassonne); 32.6 % coding errors (Le Havre)</td><td><span class="pill p2">P2</span>Stays missing reports flagged; evidence-linked stay record passed to the coding tool, coder decides</td><td class="src">CRC Occitanie 2025; CRC Normandie 2024</td></tr>
+      <tr><td class="dept">HR &amp; rosters</td><td>Rosters in spreadsheets; replacement by phone, sometimes at 5 a.m.; doctors' time "neither known nor tracked"</td><td><span class="pill p2">P2</span>Roster rules engine, replacement cascade by notification, actual-time counters</td><td class="src">ANAP 2025; IGAS-IGF 2026</td></tr>
+      <tr><td class="dept">Bed management</td><td>Beds declared by hand; 69 % of bed cells closed at weekends</td><td><span class="pill p1">P1</span>Floor-plan bed board with unit rights <span class="st">Built</span>; daily bed-need forecast, planned admissions, weekend mode, automatic bed-directory feed</td><td class="src">Cour 2024; CRC Lariboisière</td></tr>
+      <tr><td class="dept">Quality</td><td>70 records hand-audited per indicator; serious adverse events heavily under-declared</td><td><span class="pill p2">P2</span>Indicator factory from timestamps; serious-event draft built from the audit trail, declared by a human</td><td class="src">IGAS; Cour 2026</td></tr>
+      <tr><td class="dept">IT</td><td>No leaver process for staff access; Windows XP still networked at Lannion; hundreds of apps</td><td><span class="pill p2">P2</span>Access fed from HR with automatic removal for leavers; audited break-the-glass <span class="st">Built</span>; degraded mode</td><td class="src">CRC Bretagne 2023–2024</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section aria-labelledby="h-rules">
+  <h2 id="h-rules"><span class="part">Rules</span>How the AI is allowed to help</h2>
+  <div class="rules">
+    <div><b>Capture once, reuse everywhere</b>Every document, report and indicator is produced from the one record; staff confirm instead of retyping.</div>
+    <div><b>Every waiting item has an owner and a clock</b>Patients, opinions, beds, letters and legal deadlines raise a task before they go late.</div>
+    <div><b>AI drafts, a professional signs</b>Under the HAS-CNIL guide (Nov. 2026): the patient is informed, a standard notice appears on the document, a validator who took part in the visit signs, raw audio is deleted after validation, and every AI output is logged.</div>
+    <div><b>No clinical decisions by AI</b>No AI triage, prediction, dosing or appropriateness calls: they would make the software a medical device. Legal deadlines use fixed rules, not AI.</div>
+  </div>
+</section>
+
+<section aria-labelledby="h-road">
+  <h2 id="h-road"><span class="part">Build order</span>Next 24 months</h2>
+  <div class="phases">
+    <div class="phase"><span class="when">0–6 months</span><h3>Close the open loops</h3><ul><li>Complete bed request: destinations, refusals, weekend mode, forecast, automatic bed-directory feed</li><li>Patient owner and timers in the ED</li><li>Specialist-opinion requests</li><li>Forecast discharge date</li><li>Psychiatry legal-deadline engine</li></ul></div>
+    <div class="phase"><span class="when">6–12 months</span><h3>Capture once, many outputs</h3><ul><li>ViaTrajectoire and home-care packs</li><li>ED discharge pack</li><li>Transport e-prescription and ordering</li><li>Theatre rescheduling and reminders</li><li>ED summary, billing and coding from one visit</li><li>Indicator factory v1</li></ul></div>
+    <div class="phase"><span class="when">12–24 months</span><h3>Wider and deeper</h3><ul><li>Imaging and blood-product orders</li><li>Medication reconciliation</li><li>Rosters and time</li><li>Oncology and maternity single entry</li><li>Serious-event drafts</li><li>Dictation with Mistral's speech model, under the recording rules</li></ul></div>
+  </div>
+</section>
+
+<footer class="note">
+  <p><b>Limits.</b> The Cour des comptes website, EHESP and DUMAS theses and several ANAP pages were blocked, so some regional findings rest on search excerpts and are labelled as such in the full report. Vendor time-saving figures (rosters −50 to 70 %, dictation −30 to 50 %) are not independent. The widely shared "40 % of time on forms" figure comes from a consultancy article, not an official source, and is not used.</p>
+  <p><b>First pilot deliverable.</b> A baseline from timestamps before go-live: re-asks per patient, bed-search time and calls per placement, discharge letters dated on discharge day, billing rejection rate, coding backlog, roster hours, legal-deadline misses.</p>
+</footer>
+
+</main>
+</body>
+</html>
