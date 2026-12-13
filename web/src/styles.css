@@ -405,3 +405,18 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .floorbar .floors { flex: 1; min-width: 0; }
 .floorbar .tabs { margin-bottom: 0; }
 @media (max-width: 767px) { .floorbar { flex-wrap: wrap; } .floorbar .floors { flex: 1 1 100%; } .floorbar .seg { margin-left: auto; } }
+
+/* ---------------- Phase 1: ED clocks, bed flow, psychiatry ---------------- */
+.ownergrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-bottom: 6px; }
+.ownergrid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ownergrid b { font-size: 14.5px; }
+.txt-danger { color: var(--danger); }
+.li-ic.ok { background: var(--ok-soft); color: var(--ok); }
+select.small-select { width: auto; min-width: 130px; min-height: 34px; padding: 4px 30px 4px 10px; font-size: 13px; max-width: 100%; }
+.table-wrap { overflow-x: auto; margin: 0 -4px; }
+.grid-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.grid-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.grid-table td { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.grid-table tr:last-child td { border-bottom: 0; }
+.card .li .row .btn { white-space: nowrap; }
+@media (max-width: 560px) { .psy-items .li { flex-wrap: wrap; align-items: flex-start; } .psy-items .li > .row { width: 100%; padding-left: 52px; } }

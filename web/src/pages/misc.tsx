@@ -2,18 +2,24 @@ import { useState } from 'react';
 import { api, Card, Empty, ENC_STATUS, fmtDate, fmtDateTime, fmtTime, go, Icon, IdStatus, ListItem, PageHeader, RTable, since, Spinner, toast, Tri, useApi, useBusy } from '../ui.tsx';
 import type { IconName } from '../icons.tsx';
 import { can, type Me } from '../App.tsx';
+import { BoardExtras } from './phase1.tsx';
 
 /* ---------- Worklist ---------- */
 
 const TASK_ICON: Record<string, IconName> = {
   tri: 'siren', prise_en_charge: 'siren', droits: 'euro', doublon: 'merge', validation_lettre: 'file', lettre_manquante: 'alert', transport: 'send',
   bionettoyage: 'broom', conflit_lit: 'alert', medecin_traitant: 'user', demande_lit: 'bed',
+  ed_premier_contact: 'timer', ed_reevaluation: 'refresh', avis_demande: 'message', avis_relance: 'message', avis_recu: 'message',
+  sortie_retard: 'door', psy_echeance: 'scale', psy_contention: 'lock', psy_jld_info: 'scale',
 };
 
 function openTask(x: any) {
   if (x.kind === 'doublon') return go('/identitovigilance');
   if (['validation_lettre', 'transport'].includes(x.kind) && x.ref) return go(`/documents/${x.ref}`);
   if (['bionettoyage', 'conflit_lit', 'demande_lit'].includes(x.kind)) return go('/lits');
+  if (['avis_demande', 'avis_relance'].includes(x.kind)) return go('/avis');
+  if (x.kind === 'psy_echeance' && x.ref) return go(`/psychiatrie/${String(x.ref).split(':')[0]}`);
+  if (['psy_contention', 'psy_jld_info'].includes(x.kind)) return go('/psychiatrie');
   if (x.encounter_id) return go(`/sejours/${x.encounter_id}`);
   if (x.patient_id) return go(`/patients/${x.patient_id}`);
 }
@@ -88,6 +94,7 @@ export function BoardPage({ me, unit, chooser }: { me: Me; unit: string; chooser
                   <span className={`badge ${e.status === 'attente' ? 'danger' : e.status === 'sortie_prevue' ? 'warn' : ''}`}>{ENC_STATUS[e.status]}</span>
                   <span className={`badge ${e.bedLabel ? 'brand' : 'warn'}`}><Icon name="bed" size={13} />{e.bedLabel ?? 'sans lit'}</span>
                   {e.patient.status !== 'qualifiee' && <span className="badge danger">INS non qualifiée</span>}
+                  <BoardExtras e={e} />
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}><div className="small"><b>{since(e.arrivalAt)}</b></div><div className="xs muted">arrivé {fmtTime(e.arrivalAt)}</div></div>

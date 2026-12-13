@@ -60,6 +60,13 @@ npm run seed         # reset the demo data
 6. **`idv`**: *Identitovigilance*. Merge the planted duplicate.
 7. **`rssi`**: *Sécurité et audit*. Verify the audit chain and see every access, refusal and break-the-glass.
 
+Phase 1 features (from [the department-by-department study](reports/French%20hospital%20issues%20in%20official%20reports.md)):
+
+8. **`dr.urg`**: *Urgences*. Each triaged patient shows a named doctor and nurse, the first-contact deadline and the next re-evaluation. Open BENALI → *Patient vu*, *Réévaluer*; the *Avis* tab sends a written opinion request to Cardiology instead of a phone call.
+9. **`dr.cardio`**: *Avis spécialisés*. Answer the request: the answer goes into the record and back to the ED. On ROUSSEAU, the *Sortie prévisionnelle* card asks for the reason the medically fit patient is still in a bed.
+10. **`lits`**: *Lits et flux → Demandes et prévisions*. The request queue (orientation chosen from an agreed list, refusals logged with a reason), tomorrow's balance per unit (free beds, expected discharges, planned admissions, BJML), avoidable days by reason, refusal statistics and the automatic ROR feed. Outside the cell's opening hours the receiving unit decides.
+11. **`dr.psy`** / **`bureau.psy`**: *Soins sans consentement*. Four measures at different stages: legal deadlines computed from the admission time, signer rules (in-house psychiatrist, distinct authors, certificates over 15 days rejected), isolation timers with renewal, the register and the court file assembled from the signed pieces.
+
 ## Bed placement rights
 
 The rights follow French practice:
@@ -68,7 +75,7 @@ The rights follow French practice:
 - **Bed manager:** places anywhere, including in another specialty's bed when the patient's own unit is full ("hébergement").
 - **Other units:** anyone else requests the bed. The bed is reserved, a task goes to the bed manager, and the bed manager or the receiving unit validates or refuses.
 
-Beds are chosen on the floor plan, with tabs to switch floors (RDC: Urgences and UHCD; 1st: Médecine; 2nd: Chirurgie; 3rd: Cardiologie).
+Beds are chosen on the floor plan, with tabs to switch floors (RDC: Urgences and UHCD; 1st: Médecine; 2nd: Chirurgie; 3rd: Cardiologie; 4th: Psychiatrie adulte).
 
 ## Mobile first
 
@@ -155,6 +162,12 @@ server/src/
     beds.ts          bed layers, readiness flow, ROR capacity, turnaround
     devices.ts       connected-bed fleet: pairing, signed events
     simulator.ts     device simulator (stands in for hardware)
+    edtracking.ts    ED: named doctor and nurse, first-contact and re-evaluation clocks
+    opinions.ts      written specialist-opinion requests with deadlines and reminders
+    bedrequests.ts   bed requests, orientation list, refusals, cell hours, BJML and forecast
+    dischargeforecast.ts  forecast discharge date, medically fit, coded delay reasons
+    psy.ts           involuntary psychiatric care: legal deadlines, isolation/restraint, register
+  api-phase1.ts      routes for the Phase 1 features, deadline sweeps
   seed.ts            fictitious demo data
 web/src/             React interface (French), one workspace per role
 reports/             research study
@@ -163,7 +176,7 @@ research_notes/      detailed research notes behind the report
 
 ## Status and next steps
 
-- **Done:** research study; working proof of concept for the five priority use cases, plus the hardware-ready bed fleet.
+- **Done:** research studies; working proof of concept for the five priority use cases, the hardware-ready bed fleet, and Phase 1 of the department plan (ED ownership and clocks, specialist opinions, complete bed requests with forecast and automatic ROR feed, forecast discharge dates with delay reasons, psychiatry legal-deadline engine). Deadlines are deterministic rules, never AI.
 - **Next:**
   - a FHIR R4 API facade over the data model;
   - certified connectors (INSi, SESAM-Vitale/ApCV, CDRi, MSSanté, DMP, ROR);

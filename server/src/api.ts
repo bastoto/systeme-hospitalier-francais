@@ -13,6 +13,10 @@ import { cdriLookup, demoCards, insiSearch, readCarteVitale } from './modules/na
 import { getCoverage, saveCoverage, type Coverage } from './modules/coverage.ts';
 import { activeEncounter, addClinical, assignBed, createEncounter, discharge, getEncounter, listClinical, listUnitEncounters, patientEncounters, planDischarge, retireClinical, triage, type DischargePlan } from './modules/encounters.ts';
 import { generateDocument, getDocument, listDocuments, templatesFor, updateSynthesis, validateDocument, type Synthesis } from './modules/documents.ts';
+import { cancelBedRequest, createBedRequest, onInstalled, bedRequestForEncounter, refuseBedRequest } from './modules/bedrequests.ts';
+import { onTriage, trackingFor } from './modules/edtracking.ts';
+import { forecastFor } from './modules/dischargeforecast.ts';
+import { sweepAll } from './api-phase1.ts';
 import { canPlace, canRequest, capacityByUnit, getBed, listBeds, listRooms, publishCapacityToRor, setBedStatus, setCapacity, turnaroundMinutes, type BedStatus } from './modules/beds.ts';
 import { confirmPairing, ingestDeviceEvent, listDevices, pairRequest, pairStatus, unpair } from './modules/devices.ts';
 import { simCollectSecret, simForget, simList, simPowerOn, simPress, simZone } from './modules/simulator.ts';
@@ -215,7 +219,8 @@ export function registerApi(app: FastifyInstance) {
   app.get('/api/encounters', async (req) => {
     requirePerm(req, 'patient.read');
     const q = req.query as Body;
-    return listUnitEncounters(q.unit || undefined, q.all === '1').map((e) => ({ ...e, data: { reason: e.data.reason, triage: e.data.triage ? { level: e.data.triage.level, at: e.data.triage.at } : undefined, dischargePlan: e.data.dischargePlan } }));
+    sweepAll();
+    return listUnitEncounters(q.unit || undefined, q.all === '1').map((e) => ({ ...e, data: { reason: e.data.reason, triage: e.data.triage ? { level: e.data.triage.level, at: e.data.triage.at } : undefined, dischargePlan: e.data.dischargePlan }, tracking: trackingFor(e.id), bedRequest: bedRequestForEncounter(e.id), forecast: forecastFor(e.id) }));
   });
 
   app.post('/api/encounters', async (req) => {
@@ -241,6 +246,7 @@ export function registerApi(app: FastifyInstance) {
       patient: summary(p), identity: p.identity, clinicalAccess: clinical,
       clinical: clinical ? listClinical(p.id, e.id) : [],
       bed: e.bedId ? getBed(e.bedId) : null,
+      tracking: trackingFor(e.id), bedRequest: bedRequestForEncounter(e.id), forecast: clinical ? forecastFor(e.id) : null,
       pendingBed: get("SELECT * FROM beds WHERE status = 'reserve' AND encounter_id = ? AND (id != ? OR ? IS NULL)", e.id, e.bedId, e.bedId) ?? null,
       bedUnits: all('SELECT code, name, floor FROM units'),
       movements: all('SELECT * FROM movements WHERE encounter_id = ? ORDER BY id', e.id),
@@ -256,6 +262,7 @@ export function registerApi(app: FastifyInstance) {
     requireClinicalAccess(req, e.patientId, true);
     const b = req.body as Body;
     triage(e.id, { level: String(b.level), vitals: b.vitals, pain: b.pain, note: b.note }, u.display_name);
+    onTriage(e.id, u.id);
     trace(req, u, 'tri_ioa', e.patientId, `FRENCH ${b.level}`);
     const runs = await emit('encounter.triaged', { id: e.id }, u.username);
     return { ok: true, runs };
@@ -275,36 +282,22 @@ export function registerApi(app: FastifyInstance) {
     // A bed reserved for another stay is not available.
     if (bed.status === 'reserve' && bed.encounter_id !== e.id) throw new HttpError(409, 'Lit réservé pour un autre patient');
     assignBed(e.id, bedId, u.username);
+    onInstalled(e.id, bedId, u.username);
     closeTasks('demande_lit', bedId, u.username);
     trace(req, u, 'affectation_lit', e.patientId, bed.label);
     return { ok: true };
   });
 
-  // Placement request in another unit: the bed is reserved and the bed manager (or the
-  // receiving unit) validates it.
+  // Placement request for a precise bed in another unit: becomes a full bed request (reserved bed,
+  // task to the bed manager or, when the cell is closed, to the receiving unit).
   app.post('/api/encounters/:id/bed-request', async (req) => {
     const u = requirePerm(req, 'bed.request');
     const e = getEncounter((req.params as Body).id);
     if (!e) throw new HttpError(404, 'Séjour introuvable');
-    if (e.status === 'sorti') throw new HttpError(400, 'Séjour clôturé');
-    const bedId = String((req.body as Body).bedId);
-    const bed = getBed(bedId);
+    const bed = getBed(String((req.body as Body).bedId));
     if (!bed) throw new HttpError(404, 'Lit introuvable');
     if (!canRequest(u, bed)) throw new HttpError(400, 'Vous pouvez installer directement le patient dans ce lit.');
-    if (bed.status !== 'libre' || bed.capacity_state.startsWith('ferme')) throw new HttpError(409, `Lit ${bed.label} non disponible`);
-    // One pending request per stay: a previous reservation is released.
-    for (const old of all<{ id: string }>("SELECT id FROM beds WHERE status = 'reserve' AND encounter_id = ?", e.id)) {
-      setBedStatus(old.id, 'libre', 'utilisateur', u.username, 'demande remplacée');
-      closeTasks('demande_lit', old.id, u.username);
-    }
-    const p = getPatient(e.patientId)!;
-    const unit = get<{ name: string; floor: string }>('SELECT name, floor FROM units WHERE code = ?', bed.unit);
-    setBedStatus(bedId, 'reserve', 'utilisateur', u.username, `demande de placement par ${u.display_name} (${u.unit ?? 'transversal'})`, e.id);
-    createTask({
-      kind: 'demande_lit', role: 'gestionnaire_lits', priority: 'haute', patientId: e.patientId, encounterId: e.id, ref: bedId, by: u.username,
-      title: `Demande de lit : ${displayName(p.identity)} → ${bed.label} (${unit?.name ?? bed.unit}, ${unit?.floor ?? ''})`,
-      detail: `Demandée par ${u.display_name} (${u.unit ?? 'transversal'}) pour : ${e.data.reason}. Lit réservé en attendant : valider ou refuser sur le plan des lits.`,
-    });
+    createBedRequest(e.id, { bedId: bed.id }, u);
     trace(req, u, 'demande_lit', e.patientId, bed.label);
     return { ok: true };
   });
@@ -328,6 +321,8 @@ export function registerApi(app: FastifyInstance) {
     const e = getEncounter((req.params as Body).id);
     if (!e) throw new HttpError(404, 'Séjour introuvable');
     discharge(e.id, u.username);
+    const open = bedRequestForEncounter(e.id);
+    if (open && ['en_attente', 'lit_propose'].includes(open.status)) cancelBedRequest(open.id, u.username, 'patient sorti');
     trace(req, u, 'sortie', e.patientId);
     const runs = await emit('encounter.discharged', { id: e.id }, u.username);
     return { ok: true, runs };
@@ -443,6 +438,9 @@ export function registerApi(app: FastifyInstance) {
     const bed = getBed((req.params as Body).id);
     if (!bed) throw new HttpError(404, 'Lit introuvable');
     if (!canPlace(u, bed)) throw new HttpError(403, `Lit d'une autre unité (${bed.unit}) : action réservée à l'unité ou au gestionnaire de lits.`);
+    // Refusing a bed proposed for a request goes through the request (reason logged, request kept open).
+    const linked = bed.status === 'reserve' && to === 'libre' ? get<{ id: string }>("SELECT id FROM bed_requests WHERE bed_id = ? AND status = 'lit_propose'", bed.id) : undefined;
+    if (linked) { refuseBedRequest(linked.id, String((req.body as Body).reason ?? 'autre'), u.username, u.unit); return getBed(bed.id); }
     const updated = setBedStatus(bed.id, to, 'utilisateur', u.username, (req.body as Body).detail);
     if (bed.status === 'reserve' && to === 'libre') closeTasks('demande_lit', bed.id, u.username);
     return updated;
@@ -508,7 +506,8 @@ export function registerApi(app: FastifyInstance) {
   /* ---------- Tasks, automation, outbox ---------- */
   app.get('/api/tasks', async (req) => {
     const u = requireUser(req);
-    return listTasks(u.role).map((t) => {
+    sweepAll();
+    return listTasks(u.role, u.unit).map((t) => {
       let patientName: string | null = null;
       if (t.patient_id && can(u, 'patient.read')) { const p = getPatient(t.patient_id); if (p) patientName = displayName(p.identity); }
       return { ...t, patientName };

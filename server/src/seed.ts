@@ -11,6 +11,11 @@ import { confirmPairing } from './modules/devices.ts';
 import { simCollectSecret, simPowerOn } from './modules/simulator.ts';
 import { setCapacity } from './modules/beds.ts';
 import { getPatient } from './modules/identity.ts';
+import { markSeen, onTriage } from './modules/edtracking.ts';
+import { requestOpinion } from './modules/opinions.ts';
+import { createBedRequest, refuseBedRequest } from './modules/bedrequests.ts';
+import { markMedicallyFit, setDelayReason, setForecastDate } from './modules/dischargeforecast.ts';
+import { createMeasure, signDocument, startRestraint, renewRestraint, type Actor } from './modules/psy.ts';
 
 /** Fictitious demonstration data. No real person, hospital or practitioner is represented. */
 
@@ -26,6 +31,10 @@ const USERS = [
   ['dr.urg', 'Hélène Garnier', 'medecin', 'URG', '10000000017'],
   ['dr.med', 'Karim Haddad', 'medecin', 'MED', '10000000025'],
   ['dr.cardio', 'Inès Mercier', 'medecin', 'CARDIO', '10000000041'],
+  ['dr.psy', 'Antoine Lebrun', 'medecin', 'PSY', '10000000058'],
+  ['dr.psy2', 'Claire Dumont', 'medecin', 'PSY', '10000000066'],
+  ['ide.psy', 'Yasmine Benoît', 'infirmier', 'PSY', null],
+  ['bureau.psy', 'Sylvie Carré', 'secretaire', 'PSY', null],
   ['secretariat', 'Marion Blanc', 'secretaire', null, null],
   ['lits', 'Olivier Perrin', 'gestionnaire_lits', null, null],
   ['idv', 'Nathalie Colin', 'identitovigilance', null, null],
@@ -53,7 +62,8 @@ function layout(unit: string, prefix: string, count: number, bedsPerRoom: number
 }
 
 function wipe() {
-  for (const t of ['sim_devices', 'device_nonces', 'devices', 'bed_events', 'outbox', 'workflow_runs', 'tasks', 'documents', 'clinical_items', 'movements', 'access_grants', 'coverages', 'beds', 'rooms', 'encounters', 'units', 'patients', 'sessions', 'users', 'audit_log', 'counters']) {
+  for (const t of ['ed_tracking', 'ed_reevaluations', 'opinion_requests', 'bed_destinations', 'bed_requests', 'bed_request_events', 'planned_admissions', 'flow_history', 'ror_publications',
+    'discharge_forecasts', 'discharge_forecast_events', 'psy_measures', 'psy_documents', 'psy_restraints', 'psy_restraint_decisions', 'sim_devices', 'device_nonces', 'devices', 'bed_events', 'outbox', 'workflow_runs', 'tasks', 'documents', 'clinical_items', 'movements', 'access_grants', 'coverages', 'beds', 'rooms', 'encounters', 'units', 'patients', 'sessions', 'users', 'audit_log', 'counters']) {
     db.exec(`DELETE FROM ${t}`);
   }
 }
@@ -104,12 +114,14 @@ export async function seed() {
     ('UHCD', 'UHCD (courte durée)', 'hospitalisation', 'RDC', 'ROR-DEMO-UHCD'),
     ('MED', 'Médecine polyvalente', 'hospitalisation', '1er étage', 'ROR-DEMO-MED'),
     ('CHIR', 'Chirurgie orthopédique', 'hospitalisation', '2e étage', 'ROR-DEMO-CHIR'),
-    ('CARDIO', 'Cardiologie', 'hospitalisation', '3e étage', 'ROR-DEMO-CARDIO')`);
+    ('CARDIO', 'Cardiologie', 'hospitalisation', '3e étage', 'ROR-DEMO-CARDIO'),
+    ('PSY', 'Psychiatrie adulte', 'hospitalisation', '4e étage', 'ROR-DEMO-PSY')`);
   layout('URG', 'Box ', 8, 1, 'box');
   layout('UHCD', 'UHCD ', 6, 1, 'lit');
   layout('MED', 'Ch. 1', 8, 2, 'lit');
   layout('CHIR', 'Ch. 2', 6, 2, 'lit');
   layout('CARDIO', 'Ch. 3', 6, 2, 'lit');
+  layout('PSY', 'Ch. 4', 8, 1, 'lit');
   for (let i = 1; i <= 4; i++) {
     run('INSERT INTO beds(id, unit, room_id, label, kind, status, status_since, x, y, zone) VALUES (?,?,?,?,?,?,?,?,?,?)', `URG-BR${i}`, 'URG', null, `Brancard ${i}`, 'brancard', 'libre', now(), 80 + i * 150, 230, 'Couloir urgences');
   }
@@ -221,6 +233,8 @@ export async function seed() {
     run("INSERT INTO bed_events(bed_id, from_status, to_status, source, detail, at, actor) VALUES (?, 'nettoyage', 'libre', 'dispositif', 'bouton : nettoyage terminé', ?, ?)", bed, ago(h2), SYS);
   }
 
+  await seedPhase1(ids, { e1, e2, e3, e4, e5, e7, e8, e9 });
+
   /* --- Connected-device fleet (simulated hardware) --- */
   for (const [kind, bedId] of [['bouton_lit', 'MED-B1A'], ['bouton_lit', 'MED-B2B'], ['bouton_lit', 'MED-B5B'], ['bouton_lit', 'CHIR-B2A'], ['balise_ble', 'URG-BR1'], ['balise_ble', 'URG-BR2']] as const) {
     const d = simPowerOn(kind);
@@ -231,8 +245,120 @@ export async function seed() {
   run("INSERT INTO counters(name, value) VALUES ('seed_version', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value", SEED_VERSION);
 }
 
+const day = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+/** Phase 1 demo data: bed-request thesaurus and history, ED ownership, opinions, discharge forecasts, psychiatry. */
+async function seedPhase1(ids: Record<string, string>, enc: Record<string, { id: string; patientId: string }>) {
+  const user = (u: string): Actor => get<Actor>('SELECT id, display_name, role, unit FROM users WHERE username = ?', u)!;
+
+  // Destination thesaurus agreed between the ED and the wards (Poitiers / Nancy model): no negotiation by phone.
+  const dest: [string, string, string][] = [
+    ['sca', 'Douleur thoracique / syndrome coronarien', 'CARDIO'], ['ic', 'Insuffisance cardiaque', 'CARDIO'], ['trouble_rythme', 'Trouble du rythme', 'CARDIO'],
+    ['pneumopathie', 'Pneumopathie, infection respiratoire', 'MED'], ['chute_age', 'Chute de la personne âgée, perte d\'autonomie', 'MED'], ['infection', 'Infection (urinaire, cutanée…)', 'MED'],
+    ['decompensation', 'Décompensation de maladie chronique', 'MED'], ['fracture', 'Fracture, traumatologie', 'CHIR'], ['post_op', 'Pathologie chirurgicale orthopédique', 'CHIR'],
+    ['surveillance', 'Surveillance de moins de 24 h', 'UHCD'], ['psy', 'Crise psychiatrique', 'PSY'],
+  ];
+  dest.forEach(([code, label, unit], i) => run('INSERT INTO bed_destinations(code, label, unit, ord) VALUES (?,?,?,?)', code, label, unit, i));
+
+  // 8 weeks of ED admissions per unit (fictitious), more on Mondays: feeds the BJML.
+  const base: Record<string, number> = { MED: 4, CARDIO: 2, CHIR: 2, UHCD: 6, PSY: 1 };
+  for (let d = 1; d <= 56; d++) {
+    const dt = new Date(Date.now() - d * 86_400_000);
+    const monday = dt.getDay() === 1 ? 2 : 0;
+    for (const [unit, n] of Object.entries(base)) run('INSERT INTO flow_history(day, unit, ed_admissions) VALUES (?,?,?)', dt.toISOString().slice(0, 10), unit, n + monday + ((d * 7 + unit.length) % 3));
+  }
+  for (const [unit, label] of [['CHIR', 'Prothèse totale de hanche (programmée)'], ['CHIR', 'Ostéosynthèse de poignet (programmée)'], ['CARDIO', 'Coronarographie programmée'], ['MED', 'Bilan d\'anémie programmé']]) {
+    run('INSERT INTO planned_admissions(id, unit, planned_date, label) VALUES (?,?,?,?)', crypto.randomUUID(), unit, day(1), label);
+  }
+
+  // ED: named owners and clocks. e4 was seen by the doctor; e5 (tri 2) waits for its first medical contact.
+  onTriage(enc.e4.id, ids.ioa, ago(4.8));
+  markSeen(enc.e4.id, { id: ids['dr.urg'], role: 'medecin' });
+  run('UPDATE ed_tracking SET first_medical_at = ?, last_reeval_at = ? WHERE encounter_id = ?', ago(4.2), ago(1.5), enc.e4.id);
+  onTriage(enc.e5.id, ids.ioa);
+
+  // Opinion requested by the ED from cardiology for the chest pain (no phone call).
+  const op = requestOpinion(enc.e5.id, 'CARDIO', 'urgent', 'Douleur thoracique constrictive, ECG : sus-décalage ST inférieur douteux, troponine en cours. Avis sur l\'indication de coronarographie et l\'orientation.', user('dr.urg'));
+  run('UPDATE opinion_requests SET requested_at = ? WHERE id = ?', ago(0.6), op);
+
+  // Bed requests: chest pain to cardiology; the UHCD patient to medicine, already refused once.
+  createBedRequest(enc.e5.id, { destination: 'sca', note: 'Scope souhaité' }, user('dr.urg'));
+  const rq = createBedRequest(enc.e7.id, { destination: 'chute_age' }, user('dr.urg'));
+  run('UPDATE bed_requests SET requested_at = ? WHERE id = ?', ago(9), rq);
+  run('UPDATE bed_request_events SET at = ? WHERE request_id = ?', ago(9), rq);
+  refuseBedRequest(rq, 'lit_ferme', ids['ide.med'], 'MED');
+  // A month of refusal history (evidence for the bed-management committee).
+  for (const [unit, reason, h] of [['MED', 'pas_de_lit', 50], ['MED', 'lit_ferme', 120], ['CARDIO', 'hors_specialite', 200], ['MED', 'pas_de_lit', 300], ['CHIR', 'avis_manquant', 410], ['MED', 'isolement', 500]] as const) {
+    run("INSERT INTO bed_request_events(request_id, kind, unit, reason, actor, at) VALUES ('historique', 'refus', ?, ?, ?, ?)", unit, reason, SYS, ago(h));
+  }
+
+  // Forecast discharge dates; one patient medically fit for 2 days, waiting for a rehab bed (reason given),
+  // another fit since yesterday without a reason yet (raises a task).
+  const drMed = ids['dr.med'], drCardio = ids['dr.cardio'];
+  setForecastDate(enc.e1.id, day(1), drMed);
+  markMedicallyFit(enc.e1.id, drMed);
+  run('UPDATE discharge_forecasts SET fit_at = ? WHERE encounter_id = ?', ago(50), enc.e1.id);
+  setDelayReason(enc.e1.id, 'smr', 'Dossier Trajectoire envoyé à 3 SMR, une réponse positive pour demain', drMed);
+  setForecastDate(enc.e2.id, day(3), drMed);
+  setForecastDate(enc.e3.id, day(1), drMed);
+  setForecastDate(enc.e8.id, day(0), drCardio);
+  markMedicallyFit(enc.e8.id, drCardio);
+  run('UPDATE discharge_forecasts SET fit_at = ? WHERE encounter_id = ?', ago(26), enc.e8.id);
+  setForecastDate(enc.e9.id, day(2), drCardio);
+
+  // Psychiatry: four measures at different stages of the legal timeline.
+  const psy = user('dr.psy'), psy2 = user('dr.psy2'), bureau = user('bureau.psy'), urgDoc = user('dr.urg');
+  const backdateMeasure = (id: string, hours: number) => run('UPDATE psy_measures SET started_at = ? WHERE id = ?', ago(hours), id);
+  const sign = (m: string, kind: string, text: string, u: Actor, hoursAgo: number, extra: { authorName?: string; documentDate?: string } = {}) => {
+    const d = signDocument(m, kind, { text, ...extra }, u);
+    run('UPDATE psy_documents SET signed_at = ? WHERE id = ?', ago(hoursAgo), d);
+  };
+  const patient = (birthName: string, givenNames: string, sex: 'M' | 'F', birthDate: string) => createPatient({ birthName, givenNames, sex, birthDate }, SYS, 'carte_vitale');
+
+  // SDT admitted 4 days ago: everything signed up to the 72 h step; the judge must be seized by day 8.
+  const p1 = patient('LAMBERT', 'Julien', 'M', '1990-03-11');
+  const e1 = createEncounter(p1.id, 'hospitalisation', 'PSY', { reason: 'Épisode délirant aigu, soins à la demande d\'un tiers' }, SYS);
+  backdate(e1.id, 98); assignBed(e1.id, 'PSY-B1', SYS);
+  const m1 = createMeasure(p1.id, 'SDT', e1.id, { name: 'Mme Lambert (mère)', relation: 'Mère' }, bureau);
+  backdateMeasure(m1, 98);
+  sign(m1, 'demande_tiers', 'Demande manuscrite de la mère du patient, datée et signée, pièce d\'identité jointe.', bureau, 98, { authorName: 'Mme Lambert (mère)' });
+  sign(m1, 'certificat_initial_1', 'Certificat du médecin traitant : délire de persécution, refus de soins, mise en danger.', bureau, 98, { authorName: 'Dr Remy Vidal (médecin extérieur)', documentDate: day(-4) });
+  sign(m1, 'certificat_initial_2', 'Second certificat : troubles rendant impossible le consentement, état imposant des soins immédiats.', urgDoc, 97.5);
+  sign(m1, 'decision_admission', 'Décision d\'admission en soins psychiatriques à la demande d\'un tiers.', bureau, 97);
+  sign(m1, 'examen_somatique', 'Examen somatique complet sans particularité ; bilan biologique normal.', psy2, 90);
+  sign(m1, 'certificat_24h', 'Persistance des idées délirantes, adhésion partielle aux soins ; maintien nécessaire.', psy, 76);
+  sign(m1, 'certificat_72h', 'Amélioration partielle, hospitalisation complète à poursuivre.', psy, 28);
+  sign(m1, 'notification_droits', 'Patient informé de ses droits et des décisions, remise du livret.', bureau, 27);
+  sign(m1, 'decision_maintien', 'Décision de maintien en hospitalisation complète.', bureau, 26);
+
+  // SPI admitted 20 hours ago: the 24 h certificate and the family information are due soon.
+  const p2 = patient('MARCHAND', 'Léa', 'F', '1998-11-02');
+  const e2 = createEncounter(p2.id, 'hospitalisation', 'PSY', { reason: 'Crise suicidaire, péril imminent' }, SYS);
+  backdate(e2.id, 20); assignBed(e2.id, 'PSY-B3', SYS);
+  const m2 = createMeasure(p2.id, 'SPI', e2.id, null, bureau);
+  backdateMeasure(m2, 20);
+  sign(m2, 'certificat_initial_1', 'Certificat du médecin régulateur : péril imminent, absence de tiers joignable.', bureau, 20, { authorName: 'Dr Hugo Masson (SAMU, extérieur)' });
+  sign(m2, 'decision_admission', 'Décision d\'admission pour péril imminent.', bureau, 19.5);
+  sign(m2, 'examen_somatique', 'Examen somatique : plaies superficielles des avant-bras, pas d\'autre lésion.', psy2, 15);
+  // Isolation decided 10 h ago, renewed once: the current 12 h period ends in 2 h.
+  const iso = startRestraint(p2.id, 'isolement', 'Agitation avec auto-agressivité, échec des mesures alternatives.', m2, psy);
+  run('UPDATE psy_restraints SET started_at = ?, current_until = ? WHERE id = ?', ago(10), ahead(2), iso);
+  run('UPDATE psy_restraint_decisions SET at = ?, until = ? WHERE restraint_id = ?', ago(10), ahead(2), iso);
+
+  // SDRE admitted 3 days ago; the 72 h certificate is late.
+  const p3 = patient('GAUTIER', 'Sébastien', 'M', '1982-06-23');
+  const e3 = createEncounter(p3.id, 'hospitalisation', 'PSY', { reason: 'Troubles du comportement sur la voie publique, arrêté préfectoral' }, SYS);
+  backdate(e3.id, 75); assignBed(e3.id, 'PSY-B5', SYS);
+  const m3 = createMeasure(p3.id, 'SDRE', e3.id, null, bureau);
+  backdateMeasure(m3, 75);
+  sign(m3, 'arrete_prefet', 'Arrêté préfectoral d\'admission en soins psychiatriques, sur certificat d\'un psychiatre extérieur.', bureau, 75, { authorName: 'Préfecture (démo)' });
+  sign(m3, 'examen_somatique', 'Examen somatique complet : pas d\'anomalie.', urgDoc, 70);
+  sign(m3, 'certificat_24h', 'Discours désorganisé, hostilité ; soins à poursuivre.', psy2, 52);
+  void renewRestraint;
+}
+
 /** Bump when the demo data changes: running deployments then reset to the new demo data. */
-export const SEED_VERSION = 2;
+export const SEED_VERSION = 3;
 export const seedIsCurrent = () => (get<{ value: number }>("SELECT value FROM counters WHERE name = 'seed_version'")?.value ?? 0) === SEED_VERSION;
 
 export async function seedIfEmpty() {

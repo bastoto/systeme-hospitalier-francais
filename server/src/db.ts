@@ -170,9 +170,69 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sim_devices (serial TEXT PRIMARY KEY, kind TEXT NOT NULL, code TEXT, secret_enc TEXT);
+
+-- Emergency department: who owns each waiting patient, and re-evaluations.
+CREATE TABLE IF NOT EXISTS ed_tracking (
+  encounter_id TEXT PRIMARY KEY, doctor_id TEXT, doctor_since TEXT, nurse_id TEXT, nurse_since TEXT,
+  first_medical_at TEXT, last_reeval_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ed_reevaluations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, encounter_id TEXT NOT NULL, at TEXT NOT NULL, by_id TEXT NOT NULL, by_role TEXT NOT NULL, data_enc TEXT
+);
+-- Specialist opinions requested from another unit.
+CREATE TABLE IF NOT EXISTS opinion_requests (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, unit TEXT NOT NULL, urgency TEXT NOT NULL,
+  question_enc TEXT NOT NULL, requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, status TEXT NOT NULL,
+  answered_by TEXT, answered_at TEXT, answer_enc TEXT, reminders INTEGER NOT NULL DEFAULT 0
+);
+-- Bed requests (demandes d'hospitalisation) and their history.
+CREATE TABLE IF NOT EXISTS bed_destinations (code TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL, ord INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS bed_requests (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, destination TEXT, unit TEXT NOT NULL,
+  requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, status TEXT NOT NULL, bed_id TEXT, closed_at TEXT, note TEXT
+);
+CREATE TABLE IF NOT EXISTS bed_request_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, kind TEXT NOT NULL, unit TEXT, bed_id TEXT, reason TEXT, actor TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS planned_admissions (
+  id TEXT PRIMARY KEY, unit TEXT NOT NULL, planned_date TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'prevue'
+);
+CREATE TABLE IF NOT EXISTS flow_history (day TEXT NOT NULL, unit TEXT NOT NULL, ed_admissions INTEGER NOT NULL, PRIMARY KEY (day, unit));
+CREATE TABLE IF NOT EXISTS ror_publications (unit TEXT PRIMARY KEY, snapshot TEXT NOT NULL, at TEXT NOT NULL);
+-- Forecast discharge date and reasons for delay.
+CREATE TABLE IF NOT EXISTS discharge_forecasts (
+  encounter_id TEXT PRIMARY KEY, forecast_date TEXT, set_by TEXT, set_at TEXT, fit_at TEXT, fit_by TEXT,
+  delay_reason TEXT, delay_detail TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS discharge_forecast_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, encounter_id TEXT NOT NULL, kind TEXT NOT NULL, value TEXT, actor TEXT NOT NULL, at TEXT NOT NULL
+);
+-- Psychiatry: involuntary care measures, their legal documents, isolation and restraint.
+CREATE TABLE IF NOT EXISTS psy_measures (
+  id TEXT PRIMARY KEY, patient_id TEXT NOT NULL, encounter_id TEXT, mode TEXT NOT NULL, started_at TEXT NOT NULL,
+  status TEXT NOT NULL, ended_at TEXT, data_enc TEXT NOT NULL, created_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS psy_documents (
+  id TEXT PRIMARY KEY, measure_id TEXT NOT NULL, kind TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT NOT NULL,
+  external INTEGER NOT NULL DEFAULT 0, signed_at TEXT NOT NULL, content_enc TEXT NOT NULL, hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS psy_restraints (
+  id TEXT PRIMARY KEY, patient_id TEXT NOT NULL, measure_id TEXT, kind TEXT NOT NULL, started_at TEXT NOT NULL,
+  current_until TEXT NOT NULL, ended_at TEXT, reason_enc TEXT NOT NULL, decided_by TEXT NOT NULL, jld_informed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS psy_restraint_decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, restraint_id TEXT NOT NULL, kind TEXT NOT NULL, by_id TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, until TEXT
+);
 `);
 
 export const now = () => new Date().toISOString();
+
+/** Adds a column to an existing table when missing (schema upgrade, run locally by every instance). */
+function ensureColumn(table: string, column: string, definition: string) {
+  const cols = raw.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+ensureColumn('tasks', 'unit', 'TEXT'); // tasks addressed to one unit (e.g. cardiology doctors)
 
 export function nextCounter(name: string): number {
   db.prepare('INSERT INTO counters(name, value) VALUES (?, 0) ON CONFLICT(name) DO NOTHING').run(name);

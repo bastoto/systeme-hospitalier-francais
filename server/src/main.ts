@@ -7,6 +7,7 @@ import { config } from './config.ts';
 import { get, startRecording, stopRecording } from './db.ts';
 import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
+import { registerPhase1 } from './api-phase1.ts';
 import './workflows.ts';
 import { seed, seedIfEmpty, seedIsCurrent } from './seed.ts';
 import { isEmpty, lockAndSync, publishAndRelease, releaseLock, replicationKind, replicationOn, resetShared } from './replication.ts';
@@ -111,6 +112,7 @@ app.setErrorHandler((err, req, reply) => {
 });
 
 registerApi(app);
+registerPhase1(app);
 
 // Built web app. Read from public/ when present, otherwise from the copy embedded at build time
 // (serverless hosts). A tiny handler instead of a plugin: path traversal is explicitly refused.

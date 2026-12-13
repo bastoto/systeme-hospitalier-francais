@@ -3,6 +3,7 @@ import { api, age, Avatar, BED_COLOR, BED_LABEL, Card, DOC_STATUS, Empty, ENC_ST
 import type { IconName } from '../icons.tsx';
 import { can, type Me } from '../App.tsx';
 import { BedPicker, bedPlace } from './beds.tsx';
+import { BedRequestCard, EdCard, ForecastCard, OpinionsTab } from './phase1.tsx';
 
 const KIND: Record<string, [string, IconName]> = {
   note: ['Notes et observations', 'file'], allergie: ['Allergies', 'alert'], traitement: ['Traitements', 'activity'], diagnostic: ['Diagnostics', 'stethoscope'], resultat: ['Résultats', 'list'], constantes: ['Constantes', 'activity'],
@@ -21,6 +22,7 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
     ['resume', 'Résumé', 'list', true],
     ['tri', 'Tri IOA', 'siren', can(me, 'encounter.triage') && e.kind === 'urgence'],
     ['clinique', 'Dossier clinique', 'stethoscope', can(me, 'clinical.read')],
+    ['avis', 'Avis', 'message', can(me, 'clinical.read') && clinicalAccess],
     ['sortie', 'Sortie', 'door', can(me, 'encounter.discharge')],
     ['documents', 'Documents', 'file', true],
   ];
@@ -46,6 +48,7 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
       {tab === 'tri' && <Triage e={e} onDone={(x) => { done(x); setTab('resume'); }} />}
       {tab === 'clinique' && (clinicalAccess ? <Clinical me={me} data={r.data} onDone={() => void r.reload()} /> : <BreakGlass patientId={p.id} onDone={() => void r.reload()} />)}
       {tab === 'sortie' && (clinicalAccess ? <Discharge e={e} onDone={done} /> : <BreakGlass patientId={p.id} onDone={() => void r.reload()} />)}
+      {tab === 'avis' && <OpinionsTab me={me} data={r.data} />}
       {tab === 'documents' && <Documents me={me} data={r.data} onDone={() => void r.reload()} />}
     </>
   );
@@ -61,6 +64,8 @@ function Summary({ me, data, onDone }: { me: Me; data: any; onDone: (runs?: any[
   return (
     <div className="grid2">
       <div>
+        <EdCard me={me} data={data} onDone={onDone} />
+        <ForecastCard me={me} data={data} onDone={onDone} key={data.forecast?.forecastDate ?? 'none'} />
         <Card title="Séjour" icon="stethoscope">
           <dl className="kv">
             <dt>Motif</dt><dd>{e.data.reason}</dd>
@@ -88,6 +93,7 @@ function Summary({ me, data, onDone }: { me: Me; data: any; onDone: (runs?: any[
             {canChoose && <button className="btn primary block" style={{ marginTop: 10 }} onClick={() => setPicking(true)}><Icon name="map" size={18} />{data.bed ? 'Changer de lit sur le plan' : 'Choisir un lit sur le plan'}</button>}
           </Card>
         )}
+        <BedRequestCard me={me} data={data} onDone={onDone} />
         {picking && <BedPicker me={me} encounter={{ id: e.id, unit: e.unit, bedId: e.bedId }} patientName={data.patient.name} onClose={() => setPicking(false)} onDone={() => { setPicking(false); onDone(); }} />}
         <Card title="Mouvements" icon="activity" flush>
           <div className="list">{data.movements.map((m: any) => <ListItem key={m.id} icon={m.kind === 'sortie' ? 'door' : m.kind === 'admission' ? 'userPlus' : 'bed'} title={m.kind.replace('_', ' ')} sub={[m.from_unit, m.to_unit].filter(Boolean).join(' → ') + (m.bed_id ? ` · ${m.bed_id}` : '')} meta={<span className="xs muted">{fmtDateTime(m.at)}</span>} />)}</div>

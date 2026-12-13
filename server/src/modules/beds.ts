@@ -62,6 +62,7 @@ export function setBedStatus(bedId: string, to: BedStatus, source: 'dossier' | '
     createTask({ kind: 'bionettoyage', title: `Bionettoyage ${bed.label}`, detail: 'Lit libéré : nettoyage à réaliser avant nouvelle affectation.', role: 'gestionnaire_lits', priority: 'haute', ref: bedId, by: 'workflow' });
   }
   if (to === 'libre') closeTasks('bionettoyage', bedId, actor);
+  syncRor(actor);
   return getBed(bedId)!;
 }
 
@@ -72,6 +73,7 @@ export function setCapacity(bedId: string, state: string, actor: string, reason?
   if (state.startsWith('ferme') && bed.status !== 'libre') throw new Error('Seul un lit libre peut être fermé');
   run('UPDATE beds SET capacity_state = ? WHERE id = ?', state, bedId);
   run('INSERT INTO bed_events(bed_id, from_status, to_status, source, detail, at, actor) VALUES (?,?,?,?,?,?,?)', bedId, bed.capacity_state, state, 'utilisateur', reason ?? 'capacité', now(), actor);
+  syncRor(actor);
   return getBed(bedId)!;
 }
 
@@ -156,6 +158,24 @@ export function turnaroundMinutes(): number | null {
   if (!durations.length) return null;
   return Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10;
 }
+
+/**
+ * Automatic ROR feed: after every bed change, a unit whose figures changed is republished. No manual
+ * entry (the Cour des comptes judges the ROR unreliable because it depends on typing; CHU d'Angers
+ * once seconded three full-time nurses to feed it).
+ */
+export function syncRor(actor: string) {
+  for (const u of capacityByUnit()) {
+    const snapshot = `${u.ouverts}|${u.libres}|${u.disponiblesPrevisionnels}|${u.fermesPersonnel + u.fermesTravaux}`;
+    const last = get<{ snapshot: string }>('SELECT snapshot FROM ror_publications WHERE unit = ?', u.unit);
+    if (last?.snapshot === snapshot) continue;
+    publishRor(`${u.name} : ${u.ouverts} lits ouverts, ${u.libres} disponibles, ${u.disponiblesPrevisionnels} disponibles prévisionnels, ${u.fermesPersonnel + u.fermesTravaux} fermés (publication automatique)`);
+    run('INSERT INTO ror_publications(unit, snapshot, at) VALUES (?,?,?) ON CONFLICT(unit) DO UPDATE SET snapshot = excluded.snapshot, at = excluded.at', u.unit, snapshot, now());
+  }
+  void actor;
+}
+
+export const rorStatus = () => all<{ unit: string; snapshot: string; at: string }>('SELECT * FROM ror_publications');
 
 export function publishCapacityToRor(actor: string) {
   const cap = capacityByUnit();

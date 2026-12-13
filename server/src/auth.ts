@@ -118,6 +118,9 @@ export function hasCareRelationship(user: User, patientId: string): boolean {
   if (user.unit === null) return true;
   const enc = get('SELECT 1 FROM encounters WHERE patient_id = ? AND unit = ? AND status != ? LIMIT 1', patientId, user.unit, 'sorti');
   if (enc) return true;
+  // A specialist opinion requested from the user's unit opens the record while it is open (and 24 h after).
+  const op = get("SELECT 1 FROM opinion_requests WHERE unit = ? AND patient_id = ? AND (status = 'demande' OR answered_at > ?)", user.unit, patientId, new Date(Date.now() - 86_400_000).toISOString());
+  if (op) return true;
   const g = get('SELECT 1 FROM access_grants WHERE user_id = ? AND patient_id = ? AND expires_at > ?', user.id, patientId, Date.now());
   return Boolean(g);
 }

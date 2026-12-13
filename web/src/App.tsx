@@ -4,6 +4,7 @@ import type { IconName } from './icons.tsx';
 import { PatientsPage, PatientPage } from './pages/patients.tsx';
 import { EncounterPage, DocumentPage } from './pages/encounter.tsx';
 import { BedsPage } from './pages/beds.tsx';
+import { OpinionsPage, PsyPage } from './pages/phase1.tsx';
 import { AutomationPage, BoardPage, IdentityVigilancePage, SecurityPage, TasksList, TasksPage } from './pages/misc.tsx';
 
 export type Me = { id: string; username: string; display_name: string; role: string; roleLabel: string; unit: string | null; perms: string[]; hospital: string };
@@ -18,6 +19,8 @@ const NAV: NavItem[] = [
   { key: 'patients', href: '#/patients', label: 'Patients et admissions', short: 'Patients', icon: 'users', show: (m) => can(m, 'patient.read') },
   { key: 'urgences', href: '#/urgences', label: 'Urgences', short: 'Urgences', icon: 'siren', show: (m) => can(m, 'patient.read') && (m.unit === 'URG' || m.unit === null) && m.role !== 'rssi' },
   { key: 'service', href: '#/service', label: 'Patients du service', short: 'Service', icon: 'stethoscope', show: (m) => can(m, 'patient.read') && m.role !== 'accueil' },
+  { key: 'avis', href: '#/avis', label: 'Avis spécialisés', short: 'Avis', icon: 'message', show: (m) => m.role === 'medecin' && Boolean(m.unit) },
+  { key: 'psy', href: '#/psychiatrie', label: 'Soins sans consentement', short: 'Psy', icon: 'scale', show: (m) => m.unit === 'PSY' || ['dim', 'rssi'].includes(m.role) },
   { key: 'lits', href: '#/lits', label: 'Lits et flux', short: 'Lits', icon: 'bed', show: (m) => can(m, 'bed.read') },
   { key: 'identitovigilance', href: '#/identitovigilance', label: 'Identitovigilance', short: 'Identités', icon: 'shield', show: (m) => can(m, 'patient.merge') },
   { key: 'automatisation', href: '#/automatisation', label: 'Agents et IA', short: 'Agents', icon: 'sparkles', show: () => true },
@@ -27,15 +30,15 @@ const NAV: NavItem[] = [
 const PRIMARY: Record<string, string[]> = {
   accueil: ['home', 'patients', 'urgences', 'taches'],
   ioa: ['home', 'urgences', 'patients', 'lits'],
-  infirmier: ['home', 'service', 'lits', 'taches'],
-  medecin: ['home', 'urgences', 'service', 'taches'],
-  secretaire: ['home', 'patients', 'service', 'taches'],
+  infirmier: ['home', 'psy', 'service', 'lits', 'taches'],
+  medecin: ['home', 'urgences', 'psy', 'service', 'avis', 'taches'],
+  secretaire: ['home', 'psy', 'patients', 'service', 'taches'],
   gestionnaire_lits: ['home', 'lits', 'service', 'taches'],
   identitovigilance: ['home', 'identitovigilance', 'patients', 'taches'],
   dim: ['home', 'service', 'patients', 'automatisation'],
   rssi: ['home', 'securite', 'automatisation', 'taches'],
 };
-const TITLES: Record<string, string> = { '': 'Accueil', taches: 'Mes tâches', patients: 'Patients', sejours: 'Séjour', documents: 'Document', urgences: 'Urgences', service: 'Service', lits: 'Lits et flux', identitovigilance: 'Identitovigilance', automatisation: 'Agents et IA', securite: 'Sécurité' };
+const TITLES: Record<string, string> = { '': 'Accueil', taches: 'Mes tâches', patients: 'Patients', sejours: 'Séjour', documents: 'Document', urgences: 'Urgences', service: 'Service', lits: 'Lits et flux', avis: 'Avis', psychiatrie: 'Psychiatrie', identitovigilance: 'Identitovigilance', automatisation: 'Agents et IA', securite: 'Sécurité' };
 const isActive = (href: string, path: string) => (href === '#/' ? path === '/' : `#${path}`.startsWith(href) || (href === '#/patients' && path.startsWith('/sejours')));
 
 /* ---------------- Login ---------------- */
@@ -101,7 +104,7 @@ const ROLE_ACTIONS: Record<string, [string, string, IconName][]> = {
   accueil: [['#/patients/nouveau', 'Nouvelle admission', 'userPlus'], ['#/urgences', 'Urgences', 'siren']],
   ioa: [['#/urgences', 'Tableau des urgences', 'siren'], ['#/patients/nouveau', 'Admettre', 'userPlus']],
   infirmier: [['#/service', 'Mes patients', 'stethoscope'], ['#/lits', 'Lits', 'bed']],
-  medecin: [['#/urgences', 'Urgences', 'siren'], ['#/service', 'Mon service', 'stethoscope']],
+  medecin: [['#/urgences', 'Urgences', 'siren'], ['#/service', 'Mon service', 'stethoscope'], ['#/avis', 'Avis demandés', 'message']],
   secretaire: [['#/taches', 'Courriers à traiter', 'file'], ['#/patients', 'Patients', 'users']],
   gestionnaire_lits: [['#/lits', 'Carte des lits', 'bed'], ['#/service', 'Services', 'stethoscope']],
   identitovigilance: [['#/identitovigilance', 'Doublons', 'merge'], ['#/patients', 'Patients', 'users']],
@@ -201,12 +204,14 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   else if (a === 'urgences') page = <BoardPage me={me} unit="URG" />;
   else if (a === 'service') page = <BoardPage me={me} unit={b ?? (me.unit && me.unit !== 'URG' ? me.unit : 'MED')} chooser key={b ?? 'default'} />;
   else if (a === 'lits') page = <BedsPage me={me} />;
+  else if (a === 'avis') page = <OpinionsPage me={me} />;
+  else if (a === 'psychiatrie') page = <PsyPage me={me} id={b} key={b ?? 'list'} />;
   else if (a === 'identitovigilance') page = <IdentityVigilancePage me={me} />;
   else if (a === 'automatisation') page = <AutomationPage me={me} />;
   else if (a === 'securite') page = <SecurityPage me={me} />;
   else page = <Empty icon="alert">Page introuvable.</Empty>;
 
-  const deep = ['sejours', 'documents'].includes(a ?? '') || (a === 'patients' && b);
+  const deep = ['sejours', 'documents'].includes(a ?? '') || ((a === 'patients' || a === 'psychiatrie') && b);
   return (
     <div className="app">
       <aside className="sidebar">

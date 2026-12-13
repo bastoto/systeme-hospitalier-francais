@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, BED_COLOR, BED_LABEL, CAPACITY_LABEL, Card, Empty, Field, fmtDateTime, Icon, initials, ListItem, Modal, PageHeader, RTable, since, Spinner, toast, useApi, useBusy, useIsDesktop } from '../ui.tsx';
 import { can, type Me } from '../App.tsx';
+import { BedFlow } from './phase1.tsx';
 
 const closed = (b: any) => b.capacity_state === 'ferme_personnel' || b.capacity_state === 'ferme_travaux';
 /** Bed name inside its room: "lit porte" / "lit fenêtre", as staff say it. */
@@ -152,6 +153,7 @@ export function BedsPage({ me }: { me: Me }) {
   const myFloor = units.data?.find((u) => u.code === me.unit)?.floor;
   const [floor, setFloor] = useState<string | null>(null);
   const [fleet, setFleet] = useState(false);
+  const [flow, setFlow] = useState(false);
   const [view, setView] = useState<'plan' | 'grille'>(desktop ? 'plan' : 'grille');
   const [sel, setSel] = useState<string | null>(null);
   const { busy, run } = useBusy();
@@ -164,7 +166,7 @@ export function BedsPage({ me }: { me: Me }) {
   return (
     <>
       <PageHeader title="Lits et flux" sub={<>Le dossier fait foi pour l'occupation ; boutons et balises signalent départ, nettoyage et position.{cap.data?.turnaroundMinutes != null && <> Départ → lit prêt : <b>{cap.data.turnaroundMinutes} min</b> en moyenne.</>}</>}
-        actions={<>{can(me, 'bed.manage') && <button className="btn ghost" disabled={busy} onClick={publish}><Icon name="send" size={18} />Publier au ROR</button>}{can(me, 'device.manage') && <button className={`btn ${fleet ? 'primary' : 'ghost'}`} onClick={() => setFleet(!fleet)}><Icon name="radio" size={18} />Flotte connectée</button>}</>} />
+        actions={<><button className={`btn ${flow ? 'primary' : 'ghost'}`} onClick={() => { setFlow(!flow); setFleet(false); }}><Icon name="send" size={18} />Demandes et prévisions</button>{can(me, 'bed.manage') && <button className="btn ghost" disabled={busy} onClick={publish}><Icon name="refresh" size={18} />Republier au ROR</button>}{can(me, 'device.manage') && <button className={`btn ${fleet ? 'primary' : 'ghost'}`} onClick={() => { setFleet(!fleet); setFlow(false); }}><Icon name="radio" size={18} />Flotte connectée</button>}</>} />
       {totals && (
         <div className="stats">
           <div className="stat ok"><span className="ic"><Icon name="bed" size={18} /></span><div className="v">{totals.libres}</div><div className="l">lits libres sur {totals.ouverts} ouverts</div></div>
@@ -173,7 +175,7 @@ export function BedsPage({ me }: { me: Me }) {
           <div className="stat accent"><span className="ic"><Icon name="map" size={18} /></span><div className="v">{floors.length}</div><div className="l">étages · {units.data?.length ?? 0} unités</div></div>
         </div>
       )}
-      {fleet ? <Fleet tick={tick} onChange={refresh} /> : !beds.data || !rooms.data || !units.data ? <Spinner /> : (
+      {flow && beds.data ? <BedFlow me={me} beds={beds.data} tick={tick} onChange={reload} /> : fleet ? <Fleet tick={tick} onChange={refresh} /> : !beds.data || !rooms.data || !units.data ? <Spinner /> : (
         <>
           <div className="floorbar">
             <div className="floors"><FloorTabs floors={floors} beds={beds.data} units={units.data} floor={current} onFloor={(f) => { setFloor(f); setSel(null); }} /></div>
