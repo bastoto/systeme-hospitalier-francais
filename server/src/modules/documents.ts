@@ -174,6 +174,41 @@ const TEMPLATES: Template[] = [
         </table>`;
     },
   },
+  {
+    id: 'ordonnance_sortie', title: 'Ordonnance de sortie', category: 'clinique', validation: true,
+    description: 'Traitement de sortie repris tel quel des prescriptions structurées (aucune recopie), à signer par le prescripteur.',
+    available: (c) => items(c, 'traitement').some((m) => m.data.context === 'sortie'),
+    body: (c) => {
+      const meds = items(c, 'traitement').filter((m) => m.data.context === 'sortie');
+      const cov = getCoverage(c.patient.id)?.coverage;
+      return `<h2>Ordonnance</h2>${cov?.amo?.ald ? '<p class="ref">Patient en ALD : le prescripteur répartit les lignes en rapport / sans rapport avec l\'affection de longue durée.</p>' : ''}
+        ${identityBlock(c.patient)}
+        <table class="grid"><tr><th>Médicament</th><th>Posologie</th><th>Durée</th></tr>${meds.map((m) => `<tr><td>${esc(m.data.name)}</td><td>${esc(m.data.dose)}</td><td>${esc(m.data.duration ?? '')}</td></tr>`).join('')}</table>
+        <p class="sig">Dr ${esc(c.author.name)}${c.author.rpps ? ` — RPPS ${esc(c.author.rpps)}` : ''}<br>Le ${d(now())}</p>`;
+    },
+  },
+  {
+    id: 'demande_had', title: 'Demande d\'hospitalisation à domicile (dossier complet)', category: 'clinique', validation: true,
+    description: 'Dossier HAD assemblé depuis le dossier : prescriptions, notes, résultats, allergies, coordonnées. Envoyé par MSSanté à l\'HAD après validation.',
+    available: (c) => Boolean(c.encounter && c.encounter.kind !== 'urgence'),
+    body: (c) => {
+      const e = c.encounter!;
+      const i = c.patient.identity;
+      const notes = items(c, 'note').slice(-3);
+      return `<h2>Demande d'admission en HAD</h2><p class="ref">Dossier assemblé automatiquement (modèle de la filière HAD du CHU de Nantes : prescriptions, compte rendu et fiches de liaison dans un seul envoi)</p>
+        ${identityBlock(c.patient)}
+        <table class="kv">
+          <tr><th>Médecin traitant</th><td>${esc(i.gp?.name ?? '—')}</td><th>Personne de confiance</th><td>${esc(i.trustedPerson ? `${i.trustedPerson.name} (${i.trustedPerson.relation}) ${i.trustedPerson.phone}` : '—')}</td></tr>
+          <tr><th>Service demandeur</th><td>${esc(e.unit)}</td><th>Motif d'hospitalisation</th><td>${esc(e.data.reason)}</td></tr>
+          <tr><th>Diagnostics</th><td colspan="3">${items(c, 'diagnostic').map((x) => esc(x.data.label)).join(' ; ') || '—'}</td></tr>
+          <tr><th>Allergies</th><td colspan="3">${items(c, 'allergie').map((x) => esc(x.data.substance)).join(', ') || 'Aucune connue'}</td></tr>
+        </table>
+        <h3>Prescriptions en cours</h3>${items(c, 'traitement').length ? `<table class="grid"><tr><th>Médicament</th><th>Posologie</th><th>Durée</th></tr>${items(c, 'traitement').map((m) => `<tr><td>${esc(m.data.name)}</td><td>${esc(m.data.dose)}</td><td>${esc(m.data.duration ?? '')}</td></tr>`).join('')}</table>` : '<p>—</p>'}
+        <h3>Derniers résultats</h3>${items(c, 'resultat').length ? `<ul>${items(c, 'resultat').slice(-5).map((r) => `<li>${esc(r.data.label)} : ${esc(r.data.value)} (${d(r.createdAt)})</li>`).join('')}</ul>` : '<p>—</p>'}
+        <h3>Synthèse clinique (dernières notes)</h3>${notes.map((n) => `<p><b>${esc(n.data.title ?? 'Note')}</b> (${d(n.createdAt)}) : ${esc(n.data.text)}</p>`).join('') || '<p>—</p>'}
+        <p class="sig">Médecin prescripteur de l'HAD : Dr ${esc(c.author.name)}${c.author.rpps ? ` — RPPS ${esc(c.author.rpps)}` : ''}</p>`;
+    },
+  },
 ];
 
 export function templatesFor(patientId: string, encounterId: string | null) {
@@ -191,7 +226,7 @@ function wrap(title: string, inner: string, docId: string, status: string) {
     <footer class="doc-foot">Document généré depuis le dossier unique : aucune donnée ressaisie. Réf. ${esc(docId.slice(0, 8))}</footer></article>`;
 }
 
-export type DocContent = { html: string; synthesis?: Synthesis; sources?: { id: string; label: string; text: string }[] };
+export type DocContent = { html: string; synthesis?: Synthesis; sources?: { id: string; label: string; text: string }[]; inner?: string; data?: unknown };
 const daad = (id: string) => `documents|${id}|content`;
 
 export function renderDocument(templateId: string, patientId: string, encounterId: string | null, author: { id: string; name: string; rpps?: string | null }, docId: string, status: string, synthesis?: Synthesis) {
@@ -241,10 +276,32 @@ export function updateSynthesis(id: string, synthesis: Synthesis, author: { id: 
   run('UPDATE documents SET content_enc = ?, content_hash = ?, version = version + 1 WHERE id = ?', sealJson(content, daad(id)), sha256(html), id);
 }
 
+/**
+ * Stores a document built by a domain module (birth set, RCP/PPS, reconciliation…) from structured
+ * data. Same envelope, header, footer and integrity hash as the record templates.
+ */
+export function storeDocument(x: { patientId: string; encounterId: string | null; template: string; title: string; inner: string; status: 'brouillon' | 'valide'; author: { id: string; name: string }; data?: unknown }) {
+  const id = crypto.randomUUID();
+  const html = wrap(x.title, x.inner, id, x.status);
+  const content: DocContent = { html, inner: x.inner, data: x.data };
+  run(
+    `INSERT INTO documents(id, patient_id, encounter_id, template, title, status, content_enc, content_hash, ai_assisted, created_by, created_at, validated_by, validated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, x.patientId, x.encounterId, x.template, x.title, x.status, sealJson(content, daad(id)), sha256(html), 0, x.author.id, now(),
+    x.status === 'valide' ? x.author.id : null, x.status === 'valide' ? now() : null,
+  );
+  return id;
+}
+
 export function validateDocument(id: string, user: { id: string; name: string; rpps?: string | null }) {
   const doc = getDocument(id);
   if (!doc) throw new Error('Document introuvable');
   if (doc.status !== 'brouillon') throw new Error('Document déjà validé');
+  if (doc.content.inner !== undefined) {
+    const html = wrap(doc.title, doc.content.inner, id, 'valide');
+    run("UPDATE documents SET status = 'valide', content_enc = ?, content_hash = ?, validated_by = ?, validated_at = ? WHERE id = ?", sealJson({ ...doc.content, html }, daad(id)), sha256(html), user.id, now(), id);
+    return;
+  }
   const { html } = renderDocument(doc.template, doc.patientId, doc.encounterId, user, id, 'valide', doc.content.synthesis);
   const content: DocContent = { ...doc.content, html };
   run("UPDATE documents SET status = 'valide', content_enc = ?, content_hash = ?, validated_by = ?, validated_at = ? WHERE id = ?", sealJson(content, daad(id)), sha256(html), user.id, now(), id);
@@ -254,4 +311,4 @@ export function markSent(id: string) {
   run("UPDATE documents SET status = 'envoye' WHERE id = ?", id);
 }
 
-export { displayName };
+export { displayName, esc, d as fmtD, dt as fmtDT, identityBlock };

@@ -3,6 +3,7 @@ import { api, Card, Empty, ENC_STATUS, fmtDate, fmtDateTime, fmtTime, go, Icon, 
 import type { IconName } from '../icons.tsx';
 import { can, type Me } from '../App.tsx';
 import { BoardExtras } from './phase1.tsx';
+import { TensionCard } from './phase2.tsx';
 
 /* ---------- Worklist ---------- */
 
@@ -11,10 +12,15 @@ const TASK_ICON: Record<string, IconName> = {
   bionettoyage: 'broom', conflit_lit: 'alert', medecin_traitant: 'user', demande_lit: 'bed',
   ed_premier_contact: 'timer', ed_reevaluation: 'refresh', avis_demande: 'message', avis_relance: 'message', avis_recu: 'message',
   sortie_retard: 'door', psy_echeance: 'scale', psy_contention: 'lock', psy_jld_info: 'scale',
+  orientation_social: 'route', orientation_accord: 'route', orientation_relance: 'route', transport_commande: 'truck',
+  bloc_materiel: 'scissors', bloc_anesthesie: 'scissors', bloc_appel: 'phone', bloc_reprogrammer: 'calendar', codage_bloque: 'list',
 };
 
 function openTask(x: any) {
   if (x.kind === 'doublon') return go('/identitovigilance');
+  if (x.kind.startsWith('orientation_') && x.encounter_id) return go(`/sejours/${x.encounter_id}?tab=parcours`);
+  if (x.kind === 'transport_commande') return go('/transports');
+  if (x.kind.startsWith('bloc_')) return go('/bloc');
   if (['validation_lettre', 'transport'].includes(x.kind) && x.ref) return go(`/documents/${x.ref}`);
   if (['bionettoyage', 'conflit_lit', 'demande_lit'].includes(x.kind)) return go('/lits');
   if (['avis_demande', 'avis_relance'].includes(x.kind)) return go('/avis');
@@ -81,6 +87,7 @@ export function BoardPage({ me, unit, chooser }: { me: Me; unit: string; chooser
       {chooser && units.data && (
         <div className="tabs">{units.data.map((u) => <button key={u.code} className={u.code === unit ? 'on' : ''} onClick={() => go(`/service/${u.code}`)}>{u.name}</button>)}</div>
       )}
+      {unit === 'URG' && <TensionCard me={me} />}
       <div className="searchbar" style={{ marginBottom: 14 }}><Icon name="search" size={18} /><input placeholder="Filtrer : nom, motif, box…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {!list.data ? <Spinner /> : sorted.length ? (
         <div className="board">

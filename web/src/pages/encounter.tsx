@@ -4,6 +4,7 @@ import type { IconName } from '../icons.tsx';
 import { can, type Me } from '../App.tsx';
 import { BedPicker, bedPlace } from './beds.tsx';
 import { BedRequestCard, EdCard, ForecastCard, OpinionsTab } from './phase1.tsx';
+import { EdPackCard, ParcoursTab, RpuTab, TransportCard } from './phase2.tsx';
 
 const KIND: Record<string, [string, IconName]> = {
   note: ['Notes et observations', 'file'], allergie: ['Allergies', 'alert'], traitement: ['Traitements', 'activity'], diagnostic: ['Diagnostics', 'stethoscope'], resultat: ['Résultats', 'list'], constantes: ['Constantes', 'activity'],
@@ -12,7 +13,7 @@ const DEST: Record<string, string> = { domicile: 'Retour à domicile', transfert
 
 export function EncounterPage({ me, id }: { me: Me; id: string }) {
   const r = useApi<any>(`/api/encounters/${id}`);
-  const [tab, setTab] = useState('resume');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('tab') ?? 'resume');
   const [runs, setRuns] = useState<any[] | null>(null);
   if (r.error) return <div className="alert danger"><Icon name="alert" />{r.error}</div>;
   if (!r.data) return <Spinner />;
@@ -23,6 +24,8 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
     ['tri', 'Tri IOA', 'siren', can(me, 'encounter.triage') && e.kind === 'urgence'],
     ['clinique', 'Dossier clinique', 'stethoscope', can(me, 'clinical.read')],
     ['avis', 'Avis', 'message', can(me, 'clinical.read') && clinicalAccess],
+    ['parcours', 'Parcours de sortie', 'route', e.kind !== 'urgence' && (can(me, 'orientation.checklist') || can(me, 'orientation.social') || can(me, 'orientation.medical'))],
+    ['rpu', 'RPU', 'list', e.kind === 'urgence' && (can(me, 'rpu.write') || can(me, 'rpu.validate'))],
     ['sortie', 'Sortie', 'door', can(me, 'encounter.discharge')],
     ['documents', 'Documents', 'file', true],
   ];
@@ -47,8 +50,10 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
       {tab === 'resume' && <Summary me={me} data={r.data} onDone={done} />}
       {tab === 'tri' && <Triage e={e} onDone={(x) => { done(x); setTab('resume'); }} />}
       {tab === 'clinique' && (clinicalAccess ? <Clinical me={me} data={r.data} onDone={() => void r.reload()} /> : <BreakGlass patientId={p.id} onDone={() => void r.reload()} />)}
-      {tab === 'sortie' && (clinicalAccess ? <Discharge e={e} onDone={done} /> : <BreakGlass patientId={p.id} onDone={() => void r.reload()} />)}
+      {tab === 'sortie' && (clinicalAccess ? <><EdPackCard data={r.data} key={runs?.length ?? 0} /><Discharge e={e} onDone={done} /><TransportCard me={me} data={r.data} /></> : <BreakGlass patientId={p.id} onDone={() => void r.reload()} />)}
       {tab === 'avis' && <OpinionsTab me={me} data={r.data} />}
+      {tab === 'parcours' && <ParcoursTab me={me} data={r.data} />}
+      {tab === 'rpu' && <RpuTab me={me} data={r.data} />}
       {tab === 'documents' && <Documents me={me} data={r.data} onDone={() => void r.reload()} />}
     </>
   );

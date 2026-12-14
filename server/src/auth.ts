@@ -9,14 +9,19 @@ import { audit } from './audit.ts';
 
 export const ROLES = {
   accueil: { label: "Agent d'accueil / bureau des entrées", perms: ['patient.read', 'patient.write', 'coverage.write', 'encounter.create', 'document.admin', 'bed.read'] },
-  ioa: { label: "Infirmier(ère) d'accueil et d'orientation (IOA)", perms: ['patient.read', 'patient.write', 'encounter.create', 'encounter.triage', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin'] },
-  infirmier: { label: 'Infirmier(ère) de service', perms: ['patient.read', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin'] },
-  medecin: { label: 'Médecin', perms: ['patient.read', 'clinical.read', 'clinical.write', 'encounter.discharge', 'encounter.transfer', 'document.admin', 'document.clinical', 'document.validate', 'document.send', 'bed.read', 'bed.update', 'bed.request', 'ai.use'] },
-  secretaire: { label: 'Secrétaire médicale', perms: ['patient.read', 'document.admin', 'document.clinical', 'document.send', 'bed.read', 'ai.use'] },
-  gestionnaire_lits: { label: 'Gestionnaire de lits / bed manager', perms: ['patient.read', 'bed.read', 'bed.update', 'bed.manage', 'device.manage', 'encounter.transfer'] },
+  ioa: { label: "Infirmier(ère) d'accueil et d'orientation (IOA)", perms: ['patient.read', 'patient.write', 'encounter.create', 'encounter.triage', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin', 'rpu.write', 'blood.handle'] },
+  infirmier: { label: 'Infirmier(ère) de service', perms: ['patient.read', 'clinical.read', 'clinical.write', 'bed.read', 'bed.update', 'bed.request', 'document.admin', 'transport.order', 'blood.handle', 'dictation.use', 'orientation.checklist'] },
+  medecin: { label: 'Médecin', perms: ['patient.read', 'clinical.read', 'clinical.write', 'encounter.discharge', 'encounter.transfer', 'document.admin', 'document.clinical', 'document.validate', 'document.send', 'bed.read', 'bed.update', 'bed.request', 'ai.use', 'transport.prescribe', 'transport.order', 'theatre.request', 'imaging.request', 'blood.prescribe', 'rpu.write', 'rcp.write', 'eigs.draft', 'dictation.use', 'orientation.medical', 'orientation.checklist', 'reconcile.decide'] },
+  secretaire: { label: 'Secrétaire médicale', perms: ['patient.read', 'document.admin', 'document.clinical', 'document.send', 'bed.read', 'ai.use', 'transport.order', 'theatre.program', 'rcp.register', 'orientation.checklist'] },
+  gestionnaire_lits: { label: 'Gestionnaire de lits / bed manager', perms: ['patient.read', 'bed.read', 'bed.update', 'bed.manage', 'device.manage', 'encounter.transfer', 'transport.order'] },
   identitovigilance: { label: "Cellule d'identitovigilance", perms: ['patient.read', 'patient.write', 'patient.merge'] },
-  dim: { label: "Médecin DIM (information médicale)", perms: ['patient.read', 'clinical.read', 'report.read', 'bed.read'] },
-  rssi: { label: 'RSSI / DPO', perms: ['audit.read', 'security.read', 'report.read'] },
+  dim: { label: "Médecin DIM (information médicale)", perms: ['patient.read', 'clinical.read', 'report.read', 'bed.read', 'coding.manage', 'rpu.validate', 'quality.read'] },
+  rssi: { label: 'RSSI / DPO', perms: ['audit.read', 'security.read', 'report.read', 'quality.read'] },
+  pharmacien: { label: 'Pharmacien(ne) hospitalier(ère)', perms: ['patient.read', 'clinical.read', 'document.admin', 'document.clinical', 'document.send', 'reconcile.manage'] },
+  cadre: { label: 'Cadre de santé', perms: ['patient.read', 'bed.read', 'bed.update', 'roster.manage', 'transport.order', 'theatre.program', 'quality.read'] },
+  qualite: { label: 'Responsable qualité et gestion des risques', perms: ['quality.read', 'quality.manage', 'report.read'] },
+  assistant_social: { label: 'Assistant(e) de service social', perms: ['patient.read', 'document.admin', 'bed.read', 'orientation.social', 'orientation.checklist'] },
+  sage_femme: { label: 'Sage-femme', perms: ['patient.read', 'patient.write', 'encounter.create', 'clinical.read', 'clinical.write', 'document.admin', 'document.clinical', 'document.validate', 'bed.read', 'bed.update', 'bed.request', 'birth.declare', 'dictation.use'] },
 } as const;
 
 export type Role = keyof typeof ROLES;
@@ -121,6 +126,10 @@ export function hasCareRelationship(user: User, patientId: string): boolean {
   // A specialist opinion requested from the user's unit opens the record while it is open (and 24 h after).
   const op = get("SELECT 1 FROM opinion_requests WHERE unit = ? AND patient_id = ? AND (status = 'demande' OR answered_at > ?)", user.unit, patientId, new Date(Date.now() - 86_400_000).toISOString());
   if (op) return true;
+  // Theatre team: patients with an operation programmed or done in the last 7 days.
+  if (user.unit === 'BLOC' && get("SELECT 1 FROM theatre_cases WHERE patient_id = ? AND status IN ('demande','programmee','realisee') AND created_at > ?", patientId, new Date(Date.now() - 30 * 86_400_000).toISOString())) return true;
+  // Imaging: patients with an imaging request not closed more than 24 h ago.
+  if (user.unit === 'IMG' && get("SELECT 1 FROM imaging_requests WHERE patient_id = ? AND (report_at IS NULL OR report_at > ?)", patientId, new Date(Date.now() - 86_400_000).toISOString())) return true;
   const g = get('SELECT 1 FROM access_grants WHERE user_id = ? AND patient_id = ? AND expires_at > ?', user.id, patientId, Date.now());
   return Boolean(g);
 }

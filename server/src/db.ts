@@ -223,6 +223,88 @@ CREATE TABLE IF NOT EXISTS psy_restraints (
 CREATE TABLE IF NOT EXISTS psy_restraint_decisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, restraint_id TEXT NOT NULL, kind TEXT NOT NULL, by_id TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, until TEXT
 );
+
+-- Phase 2. Orientation requests (ViaTrajectoire) and the establishments they were sent to.
+CREATE TABLE IF NOT EXISTS orientation_requests (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  medical_enc TEXT NOT NULL, social_enc TEXT NOT NULL, medical_signed_by TEXT, medical_signed_at TEXT, social_signed_by TEXT, social_signed_at TEXT,
+  sent_at TEXT, closed_at TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orientation_targets (
+  id TEXT PRIMARY KEY, request_id TEXT NOT NULL, establishment TEXT NOT NULL, status TEXT NOT NULL, proposed_date TEXT, reason TEXT,
+  sent_at TEXT NOT NULL, answered_at TEXT, reminders INTEGER NOT NULL DEFAULT 0, last_reminder_at TEXT
+);
+-- Home-discharge checklist (home help, SSIAD, PRADO, equipment…).
+CREATE TABLE IF NOT EXISTS discharge_checklists (encounter_id TEXT PRIMARY KEY, items TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT);
+-- Patient transport: e-prescription and ordering, every step timestamped.
+CREATE TABLE IF NOT EXISTS transport_orders (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, mode TEXT NOT NULL, data_enc TEXT NOT NULL,
+  prescriber_id TEXT NOT NULL, prescriber_name TEXT NOT NULL, prescriber_rpps TEXT NOT NULL, prescribed_at TEXT NOT NULL, wanted_at TEXT,
+  status TEXT NOT NULL, carrier TEXT, ordered_at TEXT, accepted_at TEXT, promised_at TEXT, ready_at TEXT, pickup_at TEXT, cancelled_at TEXT, cancel_reason TEXT
+);
+-- Theatre: programming, reprogramming (clone), patient reminders, timestamps.
+CREATE TABLE IF NOT EXISTS theatre_cases (
+  id TEXT PRIMARY KEY, patient_id TEXT NOT NULL, encounter_id TEXT, data_enc TEXT NOT NULL, duration_min INTEGER NOT NULL, ambulatory INTEGER NOT NULL DEFAULT 0,
+  surgeon_id TEXT NOT NULL, status TEXT NOT NULL, on_hold INTEGER NOT NULL DEFAULT 0, room TEXT, planned_day TEXT, planned_start TEXT,
+  anaesth_validated_at TEXT, anaesth_validated_by TEXT, material_ordered_at TEXT, material_d7_at TEXT, material_d2_at TEXT,
+  cloned_from TEXT, cancel_reason TEXT, cancelled_at TEXT, created_at TEXT NOT NULL, created_by TEXT NOT NULL,
+  in_room_at TEXT, incision_at TEXT, end_at TEXT, out_room_at TEXT, report_signed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS theatre_sessions (id TEXT PRIMARY KEY, room TEXT NOT NULL, day TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS patient_messages (
+  id TEXT PRIMARY KEY, case_id TEXT, patient_id TEXT NOT NULL, kind TEXT NOT NULL, due_at TEXT NOT NULL, text_enc TEXT NOT NULL,
+  status TEXT NOT NULL, sent_at TEXT, acknowledged_at TEXT
+);
+-- ED visit summary (RPU), coding readiness, invoices, signed indicator reports.
+CREATE TABLE IF NOT EXISTS rpu (
+  encounter_id TEXT PRIMARY KEY, data_enc TEXT NOT NULL, status TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL,
+  validated_by TEXT, validated_at TEXT, transmitted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS coding (encounter_id TEXT PRIMARY KEY, status TEXT NOT NULL, data_enc TEXT, coded_by TEXT, coded_at TEXT);
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY, encounter_id TEXT, kind TEXT NOT NULL, amount REAL NOT NULL, status TEXT NOT NULL, reject_cause TEXT,
+  discharged_at TEXT NOT NULL, issued_at TEXT, settled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS indicator_reports (id TEXT PRIMARY KEY, period TEXT NOT NULL, data TEXT NOT NULL, hash TEXT NOT NULL, signed_by TEXT NOT NULL, signed_at TEXT NOT NULL);
+
+-- Phase 3. Imaging requests, blood-product orders, medication reconciliation.
+CREATE TABLE IF NOT EXISTS imaging_requests (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, situation TEXT NOT NULL, modality TEXT NOT NULL, urgency TEXT NOT NULL,
+  data_enc TEXT NOT NULL, status TEXT NOT NULL, requested_by TEXT NOT NULL, requested_at TEXT NOT NULL, radiologist_id TEXT, decided_at TEXT,
+  telerad INTEGER NOT NULL DEFAULT 0, telerad_sent_at TEXT, done_at TEXT, report_at TEXT, seen_at TEXT
+);
+CREATE TABLE IF NOT EXISTS blood_orders (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, urgency TEXT NOT NULL, data_enc TEXT NOT NULL, status TEXT NOT NULL,
+  prescribed_by TEXT NOT NULL, prescribed_at TEXT NOT NULL, sent_at TEXT, delivered_at TEXT, received_at TEXT, received_by TEXT,
+  bedside_at TEXT, bedside_by TEXT, transfused_at TEXT, traced_at TEXT
+);
+CREATE TABLE IF NOT EXISTS med_reconciliations (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, phase TEXT NOT NULL, status TEXT NOT NULL, data_enc TEXT NOT NULL,
+  pharmacist_id TEXT NOT NULL, started_at TEXT NOT NULL, validated_at TEXT, sent_at TEXT
+);
+-- Rosters: staff, shifts, replacement requests (cascade), badge events.
+CREATE TABLE IF NOT EXISTS staff (id TEXT PRIMARY KEY, name TEXT NOT NULL, grade TEXT NOT NULL, unit TEXT NOT NULL, quota REAL NOT NULL DEFAULT 1, user_id TEXT);
+CREATE TABLE IF NOT EXISTS shifts (id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, day TEXT NOT NULL, code TEXT NOT NULL, source TEXT);
+CREATE INDEX IF NOT EXISTS ix_shift_staff ON shifts(staff_id, day);
+CREATE TABLE IF NOT EXISTS replacement_requests (
+  id TEXT PRIMARY KEY, unit TEXT NOT NULL, day TEXT NOT NULL, code TEXT NOT NULL, grade TEXT NOT NULL, absent_staff_id TEXT, reason TEXT,
+  status TEXT NOT NULL, step TEXT, history TEXT NOT NULL, filled_by TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, filled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS time_events (id INTEGER PRIMARY KEY AUTOINCREMENT, staff_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL);
+-- Oncology RCP files, births, serious adverse events.
+CREATE TABLE IF NOT EXISTS rcp_files (
+  id TEXT PRIMARY KEY, patient_id TEXT NOT NULL, encounter_id TEXT, specialty TEXT NOT NULL, data_enc TEXT NOT NULL, status TEXT NOT NULL,
+  meeting_day TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, registered_at TEXT, decided_by TEXT, decided_at TEXT, pps_doc TEXT, report_doc TEXT, sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS births (
+  id TEXT PRIMARY KEY, mother_id TEXT NOT NULL, encounter_id TEXT NOT NULL, child_id TEXT NOT NULL, data_enc TEXT NOT NULL, born_at TEXT NOT NULL,
+  declared_by TEXT NOT NULL, declared_at TEXT NOT NULL, screening_at TEXT, town_hall_at TEXT
+);
+CREATE TABLE IF NOT EXISTS eigs_reports (
+  id TEXT PRIMARY KEY, encounter_id TEXT NOT NULL, patient_id TEXT NOT NULL, status TEXT NOT NULL, data_enc TEXT NOT NULL,
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL, clinician_by TEXT, clinician_at TEXT, quality_by TEXT, quality_at TEXT,
+  part1_at TEXT, part2_due TEXT, part2_at TEXT
+);
 `);
 
 export const now = () => new Date().toISOString();

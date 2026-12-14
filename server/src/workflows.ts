@@ -7,6 +7,7 @@ import { generateDocument, getDocument, markSent } from './modules/documents.ts'
 import { draftDischargeSynthesis } from './modules/ai.ts';
 import { closeTasks, createTask } from './modules/tasks.ts';
 import { feedDmp, sendMssante } from './modules/national.ts';
+import { prescribeTransport } from './modules/transport.ts';
 
 /**
  * Automation agents. Each one reacts to a domain event, does the repetitive work
@@ -14,7 +15,7 @@ import { feedDmp, sendMssante } from './modules/national.ts';
  * through a task. They never make a clinical decision.
  */
 
-const FIELDS_PER_TEMPLATE: Record<string, number> = { etiquettes: 7, bulletin_situation: 9, personne_confiance: 9, lettre_liaison: 16, transport: 13, arret_travail: 12, demande_smr: 15 };
+const FIELDS_PER_TEMPLATE: Record<string, number> = { etiquettes: 7, bulletin_situation: 9, personne_confiance: 9, lettre_liaison: 16, transport: 13, arret_travail: 12, demande_smr: 15, ordonnance_sortie: 10, demande_had: 22 };
 export function countReuse(template: string) {
   const n = FIELDS_PER_TEMPLATE[template] ?? 5;
   for (let i = 0; i < n; i++) nextCounter('fields_reused');
@@ -104,10 +105,14 @@ on('encounter.discharge_planned', 'Agent préparation de sortie', async (p: { id
     ctx.step('Lettre de liaison : brouillon', `${mode === 'ia' ? 'synthèse Mistral' : 'mode dégradé'} — ${synthesis.paragraphs.length} paragraphe(s), ${synthesis.warnings.length} alerte(s)`);
     createTask({ kind: 'validation_lettre', role: 'medecin', priority: 'haute', title: `Valider la lettre de liaison : ${displayName(patient.identity)}`, detail: `Sortie prévue le ${new Date(plan.plannedAt).toLocaleString('fr-FR')}. À remettre le jour de la sortie.${synthesis.warnings.length ? `\nAlertes : ${synthesis.warnings.join(' ')}` : ''}`, patientId: e.patientId, encounterId: e.id, ref: id, by: ctx.actor });
   }
+  if (!docs.includes('ordonnance_sortie') && listClinical(e.patientId, e.id).some((i) => i.kind === 'traitement' && i.data.context === 'sortie')) {
+    generateDocument('ordonnance_sortie', e.patientId, e.id, p.author); countReuse('ordonnance_sortie');
+    ctx.step('Ordonnance de sortie', 'reprise des prescriptions structurées, à signer');
+  }
   if (plan.transport?.needed && !docs.includes('transport')) {
     const id = generateDocument('transport', e.patientId, e.id, p.author); countReuse('transport');
-    ctx.step('Prescription de transport', 'pré-remplie, à signer');
-    createTask({ kind: 'transport', role: 'secretaire', priority: 'normale', title: `Commander le transport (${plan.transport.mode}) : ${displayName(patient.identity)}`, detail: `Sortie le ${new Date(plan.plannedAt).toLocaleString('fr-FR')}`, patientId: e.patientId, encounterId: e.id, ref: id, by: ctx.actor });
+    ctx.step('Prescription de transport', 'pré-remplie, à signer : la commande part ensuite sur la plateforme');
+    createTask({ kind: 'transport', role: 'medecin', unit: e.unit, priority: 'normale', title: `Signer la prescription de transport (${plan.transport.mode}) : ${displayName(patient.identity)}`, detail: `Sortie le ${new Date(plan.plannedAt).toLocaleString('fr-FR')}. Après signature, la commande est transmise au transporteur désigné à tour de rôle.`, patientId: e.patientId, encounterId: e.id, ref: id, by: ctx.actor });
   }
   if ((plan.workStop?.needed || e.data.workAccident) && !docs.includes('arret_travail')) {
     generateDocument('arret_travail', e.patientId, e.id, p.author); countReuse('arret_travail');
@@ -136,10 +141,30 @@ on('encounter.discharged', 'Agent clôture de séjour', (p: { id: string }, ctx)
 });
 
 /* Sending agent: validated discharge letters go out by MSSanté and to the DMP. */
-on('document.validated', 'Agent envoi sécurisé', (p: { id: string }, ctx) => {
+on('document.validated', 'Agent envoi sécurisé', (p: { id: string; userId?: string }, ctx) => {
   const doc = getDocument(p.id);
   if (!doc) return;
   closeTasks('validation_lettre', doc.id, ctx.actor);
+  closeTasks('transport', doc.id, ctx.actor);
+  if (doc.template === 'transport' && doc.encounterId) {
+    const e = getEncounter(doc.encounterId);
+    const u = p.userId ? get<{ id: string; display_name: string; rpps: string | null }>('SELECT id, display_name, rpps FROM users WHERE id = ?', p.userId) : undefined;
+    const t = e?.data.dischargePlan?.transport;
+    if (e && u && t?.needed && t.mode !== 'aucun' && !get("SELECT 1 FROM transport_orders WHERE encounter_id = ? AND status != 'annulee'", e.id)) {
+      try {
+        prescribeTransport(e.id, { mode: t.mode, seated: t.seated, reason: t.reason }, u);
+        ctx.step('Prescription électronique de transport', `transmise (SPEI), RPPS ${u.rpps} repris de l'identification du prescripteur`);
+        ctx.step('Commande', 'tâche au secrétariat : une commande sur la plateforme, sans appels');
+      } catch (err) { ctx.step('Prescription électronique de transport', err instanceof Error ? err.message : String(err)); }
+    }
+    return;
+  }
+  if (doc.template === 'demande_had') {
+    sendMssante('coordination@had-demo.mssante.fr', `Demande d'HAD — dossier complet`, doc.id);
+    ctx.step('MSSanté', 'dossier HAD envoyé en un seul envoi à l\'équipe de coordination');
+    markSent(doc.id);
+    return;
+  }
   if (doc.template !== 'lettre_liaison') return;
   const patient = getPatient(doc.patientId)!;
   const gp = patient.identity.gp;

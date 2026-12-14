@@ -5,6 +5,7 @@ import { PatientsPage, PatientPage } from './pages/patients.tsx';
 import { EncounterPage, DocumentPage } from './pages/encounter.tsx';
 import { BedsPage } from './pages/beds.tsx';
 import { OpinionsPage, PsyPage } from './pages/phase1.tsx';
+import { BlocPage, DimPage, OrientationsPage, QualitePage, TransportsPage } from './pages/phase2.tsx';
 import { AutomationPage, BoardPage, IdentityVigilancePage, SecurityPage, TasksList, TasksPage } from './pages/misc.tsx';
 
 export type Me = { id: string; username: string; display_name: string; role: string; roleLabel: string; unit: string | null; perms: string[]; hospital: string };
@@ -21,7 +22,12 @@ const NAV: NavItem[] = [
   { key: 'service', href: '#/service', label: 'Patients du service', short: 'Service', icon: 'stethoscope', show: (m) => can(m, 'patient.read') && m.role !== 'accueil' },
   { key: 'avis', href: '#/avis', label: 'Avis spécialisés', short: 'Avis', icon: 'message', show: (m) => m.role === 'medecin' && Boolean(m.unit) },
   { key: 'psy', href: '#/psychiatrie', label: 'Soins sans consentement', short: 'Psy', icon: 'scale', show: (m) => m.unit === 'PSY' || ['dim', 'rssi'].includes(m.role) },
-  { key: 'lits', href: '#/lits', label: 'Lits et flux', short: 'Lits', icon: 'bed', show: (m) => can(m, 'bed.read') },
+  { key: 'lits', href: '#/lits', label: 'Lits et flux', short: 'Lits', icon: 'bed', show: (m) => can(m, 'bed.read') && m.role !== 'assistant_social' },
+  { key: 'bloc', href: '#/bloc', label: 'Bloc opératoire', short: 'Bloc', icon: 'scissors', show: (m) => m.unit === 'CHIR' || m.unit === 'BLOC' },
+  { key: 'transports', href: '#/transports', label: 'Transports', short: 'Transports', icon: 'truck', show: (m) => can(m, 'transport.order') && m.role !== 'medecin' },
+  { key: 'orientations', href: '#/orientations', label: 'Orientations de sortie', short: 'Orientations', icon: 'route', show: (m) => can(m, 'orientation.social') },
+  { key: 'dim', href: '#/dim', label: 'Codage et RPU', short: 'Codage', icon: 'list', show: (m) => can(m, 'coding.manage') },
+  { key: 'qualite', href: '#/qualite', label: 'Indicateurs et qualité', short: 'Qualité', icon: 'chart', show: (m) => can(m, 'quality.read') },
   { key: 'identitovigilance', href: '#/identitovigilance', label: 'Identitovigilance', short: 'Identités', icon: 'shield', show: (m) => can(m, 'patient.merge') },
   { key: 'automatisation', href: '#/automatisation', label: 'Agents et IA', short: 'Agents', icon: 'sparkles', show: () => true },
   { key: 'securite', href: '#/securite', label: 'Sécurité et audit', short: 'Sécurité', icon: 'lock', show: (m) => can(m, 'audit.read') },
@@ -31,14 +37,19 @@ const PRIMARY: Record<string, string[]> = {
   accueil: ['home', 'patients', 'urgences', 'taches'],
   ioa: ['home', 'urgences', 'patients', 'lits'],
   infirmier: ['home', 'psy', 'service', 'lits', 'taches'],
-  medecin: ['home', 'urgences', 'psy', 'service', 'avis', 'taches'],
-  secretaire: ['home', 'psy', 'patients', 'service', 'taches'],
-  gestionnaire_lits: ['home', 'lits', 'service', 'taches'],
+  medecin: ['home', 'urgences', 'psy', 'bloc', 'service', 'avis', 'taches'],
+  secretaire: ['home', 'psy', 'bloc', 'transports', 'patients', 'taches'],
+  gestionnaire_lits: ['home', 'lits', 'transports', 'taches'],
   identitovigilance: ['home', 'identitovigilance', 'patients', 'taches'],
-  dim: ['home', 'service', 'patients', 'automatisation'],
-  rssi: ['home', 'securite', 'automatisation', 'taches'],
+  dim: ['home', 'dim', 'qualite', 'service'],
+  rssi: ['home', 'securite', 'qualite', 'taches'],
+  cadre: ['home', 'bloc', 'planning', 'lits', 'taches'],
+  qualite: ['home', 'qualite', 'taches'],
+  assistant_social: ['home', 'orientations', 'patients', 'taches'],
+  pharmacien: ['home', 'pharmacie', 'patients', 'taches'],
+  sage_femme: ['home', 'maternite', 'service', 'taches'],
 };
-const TITLES: Record<string, string> = { '': 'Accueil', taches: 'Mes tâches', patients: 'Patients', sejours: 'Séjour', documents: 'Document', urgences: 'Urgences', service: 'Service', lits: 'Lits et flux', avis: 'Avis', psychiatrie: 'Psychiatrie', identitovigilance: 'Identitovigilance', automatisation: 'Agents et IA', securite: 'Sécurité' };
+const TITLES: Record<string, string> = { '': 'Accueil', taches: 'Mes tâches', patients: 'Patients', sejours: 'Séjour', documents: 'Document', urgences: 'Urgences', service: 'Service', lits: 'Lits et flux', avis: 'Avis', psychiatrie: 'Psychiatrie', identitovigilance: 'Identitovigilance', automatisation: 'Agents et IA', securite: 'Sécurité', bloc: 'Bloc opératoire', transports: 'Transports', orientations: 'Orientations', dim: 'Codage et RPU', qualite: 'Qualité', planning: 'Planning', pharmacie: 'Pharmacie', imagerie: 'Imagerie', rcp: 'RCP', maternite: 'Maternité' };
 const isActive = (href: string, path: string) => (href === '#/' ? path === '/' : `#${path}`.startsWith(href) || (href === '#/patients' && path.startsWith('/sejours')));
 
 /* ---------------- Login ---------------- */
@@ -108,8 +119,13 @@ const ROLE_ACTIONS: Record<string, [string, string, IconName][]> = {
   secretaire: [['#/taches', 'Courriers à traiter', 'file'], ['#/patients', 'Patients', 'users']],
   gestionnaire_lits: [['#/lits', 'Carte des lits', 'bed'], ['#/service', 'Services', 'stethoscope']],
   identitovigilance: [['#/identitovigilance', 'Doublons', 'merge'], ['#/patients', 'Patients', 'users']],
-  dim: [['#/service', 'Séjours', 'stethoscope'], ['#/automatisation', 'Agents', 'sparkles']],
+  dim: [['#/dim', 'Codage et RPU', 'list'], ['#/qualite', 'Indicateurs', 'chart']],
   rssi: [['#/securite', 'Journal d\'audit', 'lock'], ['#/automatisation', 'Agents', 'sparkles']],
+  cadre: [['#/bloc', 'Bloc opératoire', 'scissors'], ['#/taches', 'Mes tâches', 'tasks']],
+  qualite: [['#/qualite', 'Indicateurs', 'chart'], ['#/taches', 'Mes tâches', 'tasks']],
+  assistant_social: [['#/orientations', 'Orientations', 'route'], ['#/taches', 'Mes tâches', 'tasks']],
+  pharmacien: [['#/pharmacie', 'Conciliations', 'pill'], ['#/patients', 'Patients', 'users']],
+  sage_femme: [['#/maternite', 'Naissances', 'baby'], ['#/service/MAT', 'Maternité', 'stethoscope']],
 };
 
 function Home({ me }: { me: Me }) {
@@ -206,6 +222,11 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   else if (a === 'lits') page = <BedsPage me={me} />;
   else if (a === 'avis') page = <OpinionsPage me={me} />;
   else if (a === 'psychiatrie') page = <PsyPage me={me} id={b} key={b ?? 'list'} />;
+  else if (a === 'bloc') page = <BlocPage me={me} />;
+  else if (a === 'transports') page = <TransportsPage me={me} />;
+  else if (a === 'orientations') page = <OrientationsPage />;
+  else if (a === 'dim') page = <DimPage me={me} />;
+  else if (a === 'qualite') page = <QualitePage me={me} />;
   else if (a === 'identitovigilance') page = <IdentityVigilancePage me={me} />;
   else if (a === 'automatisation') page = <AutomationPage me={me} />;
   else if (a === 'securite') page = <SecurityPage me={me} />;

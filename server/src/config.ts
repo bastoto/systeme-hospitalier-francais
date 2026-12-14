@@ -32,4 +32,10 @@ export const config = {
     apiKey: process.env.MISTRAL_API_KEY ?? '',
     timeoutMs: Number(process.env.MISTRAL_TIMEOUT_MS ?? 120000),
   },
+  // Voxtral (Mistral's speech model) served in the hospital, OpenAI-compatible /audio/transcriptions.
+  voxtral: {
+    baseUrl: process.env.VOXTRAL_BASE_URL ?? process.env.MISTRAL_BASE_URL ?? 'http://127.0.0.1:11434/v1',
+    model: process.env.VOXTRAL_MODEL ?? 'voxtral-mini',
+    timeoutMs: Number(process.env.VOXTRAL_TIMEOUT_MS ?? 60000),
+  },
 };

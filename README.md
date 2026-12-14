@@ -67,6 +67,15 @@ Phase 1 features (from [the department-by-department study](reports/French%20hos
 10. **`lits`**: *Lits et flux → Demandes et prévisions*. The request queue (orientation chosen from an agreed list, refusals logged with a reason), tomorrow's balance per unit (free beds, expected discharges, planned admissions, BJML), avoidable days by reason, refusal statistics and the automatic ROR feed. Outside the cell's opening hours the receiving unit decides.
 11. **`dr.psy`** / **`bureau.psy`**: *Soins sans consentement*. Four measures at different stages: legal deadlines computed from the admission time, signer rules (in-house psychiatrist, distinct authors, certificates over 15 days rejected), isolation timers with renewal, the register and the court file assembled from the signed pieces.
 
+Phase 2 features (capture once, produce many outputs):
+
+12. **`dr.med`**: DUBOIS → *Parcours de sortie*. The ViaTrajectoire request: medical part pre-filled from the record, social part signed by the social worker (**`social`**), at most 5 establishments at once, replies and automatic reminders tracked; confirming one accord sets the discharge date and withdraws the others. The home-discharge checklist (home help, SSIAD, PRADO, equipment) and a one-click HAD pack sent by MSSanté.
+13. **`dr.urg`**: MARTIN → *RPU*. Reason, CCMU and diagnosis coded once; dates, arrival mode, exit mode and destination derived from the record; consistency checks; the patient's ED flat fee (FPU). The *Sortie* tab shows the ED discharge pack (letter, prescription, sick note, transport, RPU) and the transport e-prescription. The ED board shows the tension figures, transmitted without a table to fill in.
+14. **`secr.chir`** / **`dr.chir`** / **`dr.anest`** / **`cadre.bloc`**: *Bloc opératoire*. Requests with a "waiting for result" state; reprogramming creates a cloned programming that re-orders the material, asks for anaesthesia re-validation, recomputes the anticoagulant instruction and notifies the patient; D-3 / D-1 reminders with acknowledgement; occupancy, late-start, overrun and cancellation indicators from the room timestamps.
+15. **`secretariat`**: *Transports*. Prescriptions carry the prescriber's RPPS from their login; orders go to carriers in turn; order, acceptance, promised and actual pick-up are timestamped (bed-hours lost are measured).
+16. **`dim`**: *Codage et RPU*. Stays blocked by a missing discharge or operative report, a task to the doctors, coding where every code must cite evidence from the record; RPU validation and the OSCOUR extract.
+17. **`qualite`**: *Indicateurs et qualité*. Discharge-letter criteria, flow, ED, theatre, transport, billing and coding indicators computed from the data, with a monthly report signed and sealed by its hash.
+
 ## Bed placement rights
 
 The rights follow French practice:
@@ -167,7 +176,15 @@ server/src/
     bedrequests.ts   bed requests, orientation list, refusals, cell hours, BJML and forecast
     dischargeforecast.ts  forecast discharge date, medically fit, coded delay reasons
     psy.ts           involuntary psychiatric care: legal deadlines, isolation/restraint, register
+    orientation.ts   ViaTrajectoire requests (medical/social parts, cap, replies), home-discharge checklist
+    transport.ts     transport e-prescription, neutral carrier allocation, timestamps and metrics
+    theatre.ts       theatre programming, hold state, reprogramming by cloning, patient reminders, indicators
+    rpu.ts           ED visit summary (RPU), FPU billing, tension declaration, ED discharge pack
+    coding.ts        coding readiness, evidence-linked stay record, month-end exhaustiveness
+    indicators.ts    indicator factory and signed monthly reports
+    time.ts          Paris wall-clock helpers
   api-phase1.ts      routes for the Phase 1 features, deadline sweeps
+  api-phase2.ts      routes for the Phase 2 features
   seed.ts            fictitious demo data
 web/src/             React interface (French), one workspace per role
 reports/             research study
@@ -176,7 +193,7 @@ research_notes/      detailed research notes behind the report
 
 ## Status and next steps
 
-- **Done:** research studies; working proof of concept for the five priority use cases, the hardware-ready bed fleet, and Phase 1 of the department plan (ED ownership and clocks, specialist opinions, complete bed requests with forecast and automatic ROR feed, forecast discharge dates with delay reasons, psychiatry legal-deadline engine). Deadlines are deterministic rules, never AI.
+- **Done:** research studies; working proof of concept for the five priority use cases, the hardware-ready bed fleet, and Phase 1 of the department plan (ED ownership and clocks, specialist opinions, complete bed requests with forecast and automatic ROR feed, forecast discharge dates with delay reasons, psychiatry legal-deadline engine), and Phase 2 (ViaTrajectoire and home discharge, ED discharge pack, transport e-prescription and ordering, theatre reprogramming by cloning with patient reminders, RPU and billing from one visit, coding readiness, indicator factory). Deadlines, codes and allocations are deterministic rules, never AI.
 - **Next:**
   - a FHIR R4 API facade over the data model;
   - certified connectors (INSi, SESAM-Vitale/ApCV, CDRi, MSSanté, DMP, ROR);

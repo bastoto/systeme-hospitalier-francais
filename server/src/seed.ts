@@ -16,6 +16,14 @@ import { requestOpinion } from './modules/opinions.ts';
 import { createBedRequest, refuseBedRequest } from './modules/bedrequests.ts';
 import { markMedicallyFit, setDelayReason, setForecastDate } from './modules/dischargeforecast.ts';
 import { createMeasure, signDocument, startRestraint, renewRestraint, type Actor } from './modules/psy.ts';
+import { sealJson } from './crypto/envelope.ts';
+import { discharge } from './modules/encounters.ts';
+import { generateDocument, validateDocument } from './modules/documents.ts';
+import { answerTarget, createOrientation, DIRECTORY as ORI_DIR, sendOrientation, signPart, updateChecklistItem, updatePart } from './modules/orientation.ts';
+import { CARRIERS as TRANSPORT_CARRIERS, orderTransport, prescribeTransport } from './modules/transport.ts';
+import { cancelCase, programCase, requestCase, ROOMS as TH_ROOMS, setHold, validateAnaesthesia } from './modules/theatre.ts';
+import { saveRpu } from './modules/rpu.ts';
+import { parisDay, parisISO } from './modules/time.ts';
 
 /** Fictitious demonstration data. No real person, hospital or practitioner is represented. */
 
@@ -36,6 +44,12 @@ const USERS = [
   ['ide.psy', 'Yasmine Benoît', 'infirmier', 'PSY', null],
   ['bureau.psy', 'Sylvie Carré', 'secretaire', 'PSY', null],
   ['secretariat', 'Marion Blanc', 'secretaire', null, null],
+  ['secr.chir', 'Aurélie Masson', 'secretaire', 'CHIR', null],
+  ['dr.chir', 'Marc Delorme', 'medecin', 'CHIR', '10000000074'],
+  ['dr.anest', 'Nadia Ferrand', 'medecin', 'BLOC', '10000000082'],
+  ['cadre.bloc', 'Laurence Boyer', 'cadre', 'BLOC', null],
+  ['social', 'Agnès Morin', 'assistant_social', null, null],
+  ['qualite', 'Bertrand Joly', 'qualite', null, null],
   ['lits', 'Olivier Perrin', 'gestionnaire_lits', null, null],
   ['idv', 'Nathalie Colin', 'identitovigilance', null, null],
   ['dim', 'Paul Renaud', 'dim', null, '10000000033'],
@@ -62,7 +76,8 @@ function layout(unit: string, prefix: string, count: number, bedsPerRoom: number
 }
 
 function wipe() {
-  for (const t of ['ed_tracking', 'ed_reevaluations', 'opinion_requests', 'bed_destinations', 'bed_requests', 'bed_request_events', 'planned_admissions', 'flow_history', 'ror_publications',
+  for (const t of ['orientation_requests', 'orientation_targets', 'discharge_checklists', 'transport_orders', 'theatre_cases', 'theatre_sessions', 'patient_messages', 'rpu', 'coding', 'invoices', 'indicator_reports',
+    'imaging_requests', 'blood_orders', 'med_reconciliations', 'staff', 'shifts', 'replacement_requests', 'time_events', 'rcp_files', 'births', 'eigs_reports', 'ed_tracking', 'ed_reevaluations', 'opinion_requests', 'bed_destinations', 'bed_requests', 'bed_request_events', 'planned_admissions', 'flow_history', 'ror_publications',
     'discharge_forecasts', 'discharge_forecast_events', 'psy_measures', 'psy_documents', 'psy_restraints', 'psy_restraint_decisions', 'sim_devices', 'device_nonces', 'devices', 'bed_events', 'outbox', 'workflow_runs', 'tasks', 'documents', 'clinical_items', 'movements', 'access_grants', 'coverages', 'beds', 'rooms', 'encounters', 'units', 'patients', 'sessions', 'users', 'audit_log', 'counters']) {
     db.exec(`DELETE FROM ${t}`);
   }
@@ -234,6 +249,7 @@ export async function seed() {
   }
 
   await seedPhase1(ids, { e1, e2, e3, e4, e5, e7, e8, e9 });
+  await seedPhase2(ids, { e1, e2, e3, e4, e5 });
 
   /* --- Connected-device fleet (simulated hardware) --- */
   for (const [kind, bedId] of [['bouton_lit', 'MED-B1A'], ['bouton_lit', 'MED-B2B'], ['bouton_lit', 'MED-B5B'], ['bouton_lit', 'CHIR-B2A'], ['balise_ble', 'URG-BR1'], ['balise_ble', 'URG-BR2']] as const) {
@@ -357,8 +373,218 @@ async function seedPhase1(ids: Record<string, string>, enc: Record<string, { id:
   void renewRestraint;
 }
 
+/* ---------------- Phase 2 demo data ---------------- */
+
+const SYNTH = (text: string) => ({ paragraphs: [{ text, sources: ['N1'] }], followUp: ['Consultation de contrôle avec le médecin traitant.'], vigilance: [], warnings: [], generatedBy: 'Mistral (démo)' });
+const HIST_PATIENTS: [string, string, 'M' | 'F', string][] = [
+  ['ROCHE', 'Philippe', 'M', '1950-02-14'], ['GAILLARD', 'Monique', 'F', '1943-07-30'], ['NOEL', 'Bernard', 'M', '1961-10-05'], ['CARON', 'Isabelle', 'F', '1975-01-22'],
+  ['LEMOINE', 'Gérard', 'M', '1939-12-11'], ['BRUNET', 'Chantal', 'F', '1956-05-17'], ['FAURE', 'Thierry', 'M', '1968-03-09'], ['MEUNIER', 'Odile', 'F', '1947-09-28'],
+  ['BARBIER', 'Kevin', 'M', '1996-06-03'], ['ROUX', 'Manon', 'F', '2003-11-19'], ['GIRAUD', 'André', 'M', '1958-08-25'], ['DUPUIS', 'Sylvie', 'F', '1971-04-12'],
+];
+const PROCEDURES = ['Prothèse totale de hanche', 'Prothèse totale de genou', 'Ostéosynthèse de poignet', 'Arthroscopie de genou', 'Cure de hernie inguinale', 'Cholécystectomie', 'Canal carpien', 'Ablation de matériel'];
+
+async function seedPhase2(ids: Record<string, string>, enc: Record<string, { id: string; patientId: string }>) {
+  const u = (x: string) => get<{ id: string; display_name: string; role: string; unit: string | null; rpps: string | null }>('SELECT id, display_name, role, unit, rpps FROM users WHERE username = ?', x)!;
+  const drMed = u('dr.med'), drChir = u('dr.chir'), drUrg = u('dr.urg'), social = u('social'), dim = u('dim'), secr = u('secr.chir'), anest = u('dr.anest');
+  const author = (x: { id: string; display_name: string; rpps: string | null }) => ({ id: x.id, name: x.display_name, rpps: x.rpps });
+  const pool = HIST_PATIENTS.map(([n, g, s, b]) => createPatient({ birthName: n, givenNames: g, sex: s, birthDate: b, gp: { name: 'Dr Claire Fournier', mssante: 'claire.fournier@demo.mssante.fr' } }, SYS, 'carte_vitale'));
+
+  /* Past stays (last 4 weeks): letters on time, late or missing; coded or not; invoices. */
+  const stays: { unit: string; reason: string; dx: string; days: number; los: number; letter: 'same' | 'late' | 'none'; hour: number; coded?: boolean }[] = [
+    { unit: 'MED', reason: 'Pneumopathie', dx: 'Pneumopathie communautaire', days: 24, los: 5, letter: 'same', hour: 11, coded: true },
+    { unit: 'CARDIO', reason: 'Insuffisance cardiaque', dx: 'Insuffisance cardiaque décompensée', days: 20, los: 6, letter: 'late', hour: 15, coded: true },
+    { unit: 'MED', reason: 'Chute à domicile', dx: 'Chute mécanique, contusions', days: 16, los: 4, letter: 'same', hour: 10, coded: true },
+    { unit: 'CHIR', reason: 'Coxarthrose droite', dx: 'Coxarthrose primaire droite', days: 13, los: 4, letter: 'same', hour: 14 },
+    { unit: 'MED', reason: 'Exacerbation de BPCO', dx: 'BPCO avec exacerbation', days: 9, los: 5, letter: 'none', hour: 16 },
+    { unit: 'CARDIO', reason: 'Fibrillation atriale', dx: 'Fibrillation atriale rapide', days: 6, los: 3, letter: 'same', hour: 11 },
+    { unit: 'MED', reason: 'Pyélonéphrite', dx: 'Pyélonéphrite aiguë', days: 4, los: 3, letter: 'late', hour: 17 },
+  ];
+  const past: { encId: string; patientId: string; dischargedAt: string }[] = [];
+  for (const [i, s] of stays.entries()) {
+    const p = pool[i];
+    const e = createEncounter(p.id, 'hospitalisation', s.unit, { reason: s.reason }, SYS);
+    const doctor = s.unit === 'CHIR' ? drChir : s.unit === 'CARDIO' ? u('dr.cardio') : drMed;
+    const arrival = ago(s.days * 24);
+    const outDay = parisDay(new Date(Date.now() - (s.days - s.los) * 86_400_000));
+    const out = parisISO(outDay, s.hour, 20);
+    clin(p.id, e.id, 'diagnostic', { label: s.dx }, { id: doctor.id, role: 'Médecin' }, s.days * 24 - 2);
+    clin(p.id, e.id, 'note', { title: 'Observation', text: `${s.reason}. Prise en charge sans complication.` }, { id: doctor.id, role: 'Médecin' }, s.days * 24 - 3);
+    planDischarge(e.id, { destination: 'domicile', plannedAt: out, followUp: 'Consultation de contrôle à un mois.' }, SYS);
+    discharge(e.id, SYS);
+    run('UPDATE encounters SET arrival_at = ?, discharged_at = ? WHERE id = ?', arrival, out, e.id);
+    run("UPDATE movements SET at = CASE kind WHEN 'admission' THEN ? ELSE ? END WHERE encounter_id = ?", arrival, out, e.id);
+    if (s.letter !== 'none') {
+      const d = generateDocument('lettre_liaison', p.id, e.id, author(doctor), { synthesis: SYNTH(`Séjour pour ${s.reason.toLowerCase()}, évolution favorable.`) });
+      validateDocument(d, author(doctor));
+      const at = s.letter === 'same' ? out : new Date(Date.parse(out) + 3 * 86_400_000).toISOString();
+      run('UPDATE documents SET created_at = ?, validated_at = ?, status = ? WHERE id = ?', out, at, 'envoye', d);
+    }
+    if (s.unit === 'CHIR') {
+      const c = requestCase({ patientId: p.id, encounterId: e.id, procedure: 'Prothèse totale de hanche', side: 'droit', durationMin: 120, material: [{ label: 'Ancillaire de prothèse (prêt)', loaned: true }] }, drChir);
+      const opDay = parisDay(new Date(Date.parse(arrival) + 86_400_000));
+      run("UPDATE theatre_cases SET status = 'realisee', room = 'Salle 1', planned_day = ?, planned_start = ?, in_room_at = ?, incision_at = ?, end_at = ?, out_room_at = ?, created_at = ? WHERE id = ?",
+        opDay, parisISO(opDay, 8, 30), parisISO(opDay, 8, 35), parisISO(opDay, 9, 5), parisISO(opDay, 10, 50), parisISO(opDay, 11, 10), arrival, c);
+      // Operative report never signed: the stay cannot be coded (Le Havre "CRO absent").
+    }
+    if (s.coded) {
+      const dxItem = get<{ id: string }>("SELECT id FROM clinical_items WHERE encounter_id = ? AND kind = 'diagnostic'", e.id)!;
+      const code = { MED: s.reason.startsWith('Pneumo') ? 'J18.9' : 'W19', CARDIO: 'I50.9' }[s.unit as 'MED' | 'CARDIO'] ?? 'J18.9';
+      run('INSERT INTO coding(encounter_id, status, data_enc, coded_by, coded_at) VALUES (?,?,?,?,?)', e.id, 'code',
+        sealJson({ dp: { code, label: s.dx, sources: [dxItem.id] }, das: [], acts: [] }, `coding|${e.id}|data`), dim.id, new Date(Date.parse(out) + 5 * 86_400_000).toISOString());
+    }
+    past.push({ encId: e.id, patientId: p.id, dischargedAt: out });
+  }
+
+  /* Invoices of the last month: rejection causes and billing delays (fictitious). */
+  const causes = ['droits', 'droits', 'identite', 'complementaire', 'codage', 'droits', 'doublon'];
+  for (let i = 0; i < 36; i++) {
+    const dischargedAt = ago((i % 28) * 24 + 30);
+    const delay = 6 + ((i * 7) % 31);
+    const issued = Date.parse(dischargedAt) + delay * 86_400_000 < Date.now() ? new Date(Date.parse(dischargedAt) + delay * 86_400_000).toISOString() : null;
+    const rejected = issued && i % 6 === 0;
+    run('INSERT INTO invoices(id, encounter_id, kind, amount, status, reject_cause, discharged_at, issued_at, settled_at) VALUES (?,?,?,?,?,?,?,?,?)', crypto.randomUUID(), past[i % past.length]?.encId ?? null,
+      i % 3 === 0 ? 'urgences' : 'sejour', i % 3 === 0 ? 19.61 : 1800 + i * 37, !issued ? 'a_emettre' : rejected ? 'rejetee' : 'emise', rejected ? causes[i % causes.length] : null, dischargedAt, issued, null);
+  }
+
+  /* Past ED visits with their RPU (exploitability indicator). */
+  for (const [i, [reason, motif, dp, ccmu]] of ([['Entorse de cheville en courant', 'S93.4', 'S93.4', '2'], ['Malaise au travail', 'R55', 'R55', '2'], ['Douleur abdominale', 'R10.4', null, '2'], ['Céphalées intenses', null, null, null]] as const).entries()) {
+    const p = pool[8 + i];
+    const e = createEncounter(p.id, 'urgence', 'URG', { reason, arrivalMode: 'Moyens personnels' }, SYS);
+    triage(e.id, { level: i === 2 ? '3B' : '4' }, 'Thomas Durand');
+    planDischarge(e.id, { destination: 'domicile', plannedAt: ago(30 + i * 20) }, SYS);
+    discharge(e.id, SYS);
+    run('UPDATE encounters SET arrival_at = ?, discharged_at = ? WHERE id = ?', ago(34 + i * 20), ago(30 + i * 20), e.id);
+    run("UPDATE movements SET at = CASE kind WHEN 'admission' THEN ? ELSE ? END WHERE encounter_id = ?", ago(34 + i * 20), ago(30 + i * 20), e.id);
+    if (motif) {
+      saveRpu(e.id, { motif, ccmu: ccmu ?? undefined, dp: dp ?? undefined }, drUrg);
+      if (dp) run("UPDATE rpu SET status = 'transmis', validated_by = ?, validated_at = ?, transmitted_at = ? WHERE encounter_id = ?", dim.id, ago(20), ago(19), e.id);
+    }
+  }
+  // Current ED visit: reason coded from the desk text, diagnosis entered, CCMU still to rate by the doctor.
+  saveRpu(enc.e4.id, { motif: 'N23', dp: 'N20.1' }, drUrg);
+  clin(enc.e4.patientId, enc.e4.id, 'diagnostic', { label: 'Colique néphrétique droite sur calcul urétéral de 4 mm' }, { id: drUrg.id, role: 'Médecin' }, 2);
+
+  /* Orientation: Mr Dubois to rehabilitation, sent to three SMR two days ago. */
+  const o = createOrientation(enc.e1.id, 'smr', social);
+  updatePart(o, 'medical', { autonomy: 'Marche avec aide technique sur 20 m, transferts seuls, toilette avec aide partielle.', careNeeds: 'Réentraînement à l\'effort, kinésithérapie respiratoire, surveillance glycémique.', goals: 'Retour à domicile avec son épouse.' }, drMed);
+  signPart(o, 'medical', drMed);
+  updatePart(o, 'social', { living: 'Vit en maison de plain-pied avec son épouse (75 ans).', entourage: 'Épouse présente, fils à Lyon.', currentHelp: 'Aucune aide en place.', protection: 'Aucune', financial: 'Retraité, mutuelle.', wishes: 'Souhaite un SMR proche de Lyon.', consent: true }, social);
+  signPart(o, 'social', social);
+  sendOrientation(o, [ORI_DIR.smr[0], ORI_DIR.smr[1], ORI_DIR.smr[2]], drMed);
+  run('UPDATE orientation_requests SET sent_at = ?, created_at = ? WHERE id = ?', ago(80), ago(81), o);
+  run('UPDATE orientation_targets SET sent_at = ? WHERE request_id = ?', ago(80), o);
+  const tg = (est: string) => get<{ id: string }>('SELECT id FROM orientation_targets WHERE request_id = ? AND establishment = ?', o, est)!.id;
+  answerTarget(tg(ORI_DIR.smr[1]), 'refus', { reason: 'Pas de place avant 3 semaines' }, 'simulation');
+  answerTarget(tg(ORI_DIR.smr[0]), 'accord', { proposedDate: day(1) }, 'simulation');
+  run("UPDATE orientation_targets SET answered_at = ? WHERE request_id = ? AND status != 'envoyee'", ago(20), o);
+
+  /* Home discharge being organised for Mr Bernard (88, fall). */
+  updateChecklistItem(enc.e2.id, 'aide_domicile', { status: 'a_faire', note: 'Évaluation APA à demander au conseil départemental' }, social);
+  updateChecklistItem(enc.e2.id, 'ssiad', { status: 'demande', contact: 'SSIAD Bordeaux Centre (démo)', date: day(3) }, social);
+  updateChecklistItem(enc.e2.id, 'teleassistance', { status: 'confirme', contact: 'Présence Verte (démo)' }, social);
+  updateChecklistItem(enc.e2.id, 'materiel', { status: 'a_faire', note: 'Lit médicalisé et barres d\'appui' }, social);
+
+  /* Transport: Mr Dubois's VSL ordered this morning; a month of completed transports. */
+  const tdoc = get<{ id: string }>("SELECT id FROM documents WHERE encounter_id = ? AND template = 'transport'", enc.e1.id);
+  if (tdoc) { validateDocument(tdoc.id, author(drMed)); run("UPDATE tasks SET status = 'fait', done_at = ?, done_by = ? WHERE kind = 'transport' AND ref = ?", now(), drMed.id, tdoc.id); }
+  const t1 = prescribeTransport(enc.e1.id, { mode: 'vsl', reason: 'Transfert vers SMR, fatigabilité à l\'effort', wantedAt: ahead(26) }, drMed);
+  orderTransport(t1, secr);
+  run('UPDATE transport_orders SET prescribed_at = ?, ordered_at = ? WHERE id = ?', ago(3), ago(2.5), t1);
+  for (const [i, pst] of past.entries()) {
+    const id = crypto.randomUUID();
+    const ready = pst.dischargedAt;
+    const late = [5, 40, 12, 95, 20, 65, 8][i % 7];
+    run(`INSERT INTO transport_orders(id, encounter_id, patient_id, mode, data_enc, prescriber_id, prescriber_name, prescriber_rpps, prescribed_at, wanted_at, status, carrier, ordered_at, accepted_at, promised_at, ready_at, pickup_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, pst.encId, pst.patientId, i % 3 ? 'vsl' : 'ambulance', sealJson({ seated: true, reason: 'Retour à domicile', destination: 'Domicile', origin: 'CH' }, `transport_orders|${id}|data`),
+      drMed.id, drMed.display_name, drMed.rpps, new Date(Date.parse(ready) - 20 * 3_600_000).toISOString(), ready, 'pris_en_charge', TRANSPORT_CARRIERS[i % 3].name,
+      new Date(Date.parse(ready) - 18 * 3_600_000).toISOString(), new Date(Date.parse(ready) - (18 - 0.3 - (i % 4) * 0.4) * 3_600_000).toISOString(), ready, ready, new Date(Date.parse(ready) + late * 60000).toISOString());
+  }
+
+  /* Theatre: four weeks of sessions with timestamps (indicators), and the coming programme. */
+  const ops = [95, 60, 120, 45, 75, 30, 90];
+  let k = 0;
+  for (let back = 28; back >= 1; back--) {
+    const dday = parisDay(new Date(Date.now() - back * 86_400_000));
+    if ([0, 6].includes(new Date(`${dday}T12:00:00Z`).getUTCDay())) continue;
+    for (const [ri, room] of TH_ROOMS.entries()) {
+      if (ri === 2 && back % 3 === 0) continue; // room 3 not opened every day (staff)
+      run('INSERT INTO theatre_sessions(id, room, day, start_at, end_at) VALUES (?,?,?,?,?)', crypto.randomUUID(), room, dday, parisISO(dday, 8), parisISO(dday, 18));
+      let t = Date.parse(parisISO(dday, 8)) + ((back + ri) % 4 === 0 ? 28 : 6) * 60000; // a late start one session in four
+      const n = (back + ri) % 8 === 0 ? 5 : (back + ri) % 5 === 0 ? 3 : 4;
+      for (let j = 0; j < n; j++, k++) {
+        const dur = ops[k % ops.length];
+        const p = pool[k % pool.length];
+        const id = crypto.randomUUID();
+        const inRoom = new Date(t).toISOString(), out = new Date(t + (dur + 35) * 60000).toISOString();
+        run(`INSERT INTO theatre_cases(id, patient_id, data_enc, duration_min, surgeon_id, status, room, planned_day, planned_start, created_at, created_by, in_room_at, incision_at, end_at, out_room_at, report_signed_at, anaesth_validated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, p.id, sealJson({ procedure: PROCEDURES[k % PROCEDURES.length], side: 'droit', material: [], anticoag: null, waitingFor: '', notes: '' }, `theatre_cases|${id}|data`),
+          dur, drChir.id, 'realisee', room, dday, inRoom, new Date(t - 10 * 86_400_000).toISOString(), drChir.id, inRoom, new Date(t + 20 * 60000).toISOString(), new Date(t + (dur + 20) * 60000).toISOString(), out, out, new Date(t - 5 * 86_400_000).toISOString());
+        t += (dur + 35 + 25) * 60000;
+      }
+    }
+  }
+  for (const [ri, reason, back] of [[0, 'materiel', 9], [1, 'traitement', 15], [2, 'patient', 20], [0, 'personnel', 23]] as const) {
+    const c = requestCase({ patientId: pool[ri + 4].id, procedure: PROCEDURES[ri + 1], side: 'gauche', durationMin: 60 }, drChir);
+    run("UPDATE theatre_cases SET status = 'reprogrammee', cancel_reason = ?, cancelled_at = ?, planned_day = ?, room = ? WHERE id = ?", reason, ago(back * 24), parisDay(new Date(Date.now() - back * 86_400_000)), TH_ROOMS[ri], c);
+  }
+
+  // Today's list in room 1: a carpal tunnel done this morning, a hernia this afternoon.
+  const today = parisDay();
+  const c1 = requestCase({ patientId: pool[6].id, procedure: 'Libération du nerf médian au canal carpien', side: 'droit', durationMin: 30, ambulatory: true }, drChir);
+  programCase(c1, { room: 'Salle 1', day: today, start: '08:00' }, secr);
+  validateAnaesthesia(c1, anest);
+  const c2 = requestCase({ patientId: pool[7].id, procedure: 'Cure de hernie inguinale', side: 'gauche', durationMin: 60, ambulatory: true }, drChir);
+  programCase(c2, { room: 'Salle 1', day: today, start: '14:00' }, secr);
+  validateAnaesthesia(c2, anest);
+  run("UPDATE patient_messages SET status = 'lu', sent_at = due_at, acknowledged_at = due_at WHERE case_id IN (?, ?)", c1, c2);
+  if (Date.parse(parisISO(today, 9)) < Date.now()) {
+    run("UPDATE theatre_cases SET status = 'realisee', in_room_at = ?, incision_at = ?, end_at = ?, out_room_at = ?, report_signed_at = ? WHERE id = ?",
+      parisISO(today, 8, 4), parisISO(today, 8, 18), parisISO(today, 8, 41), parisISO(today, 8, 52), parisISO(today, 9, 10), c1);
+  }
+
+  // Past ED placements (decision → bed times) for the flow indicators.
+  for (const [i, minutes] of [45, 90, 180, 240, 75, 600, 130, 960, 55, 310].entries()) {
+    const id = crypto.randomUUID(), at = ago(30 + i * 50);
+    run("INSERT INTO bed_requests(id, encounter_id, patient_id, destination, unit, requested_by, requested_at, status, closed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      id, past[i % past.length].encId, past[i % past.length].patientId, 'pneumopathie', ['MED', 'CARDIO', 'CHIR'][i % 3], drUrg.id, at, 'installee', new Date(Date.parse(at) + minutes * 60000).toISOString());
+  }
+  // Past opinions, answered in writing by the specialist (except one, given by phone).
+  for (const [i, minutes] of [35, 80, 52, 140].entries()) {
+    const id = crypto.randomUUID(), at = ago(40 + i * 60);
+    run("INSERT INTO opinion_requests(id, encounter_id, patient_id, unit, urgency, question_enc, requested_by, requested_at, status, answered_by, answered_at, answer_enc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+      id, past[i].encId, past[i].patientId, 'CARDIO', 'urgent', sealJson({ text: 'Avis sur la conduite à tenir.' }, `opinion_requests|${id}|question`), drUrg.id, at, 'repondu', u('dr.cardio').id,
+      new Date(Date.parse(at) + minutes * 60000).toISOString(), i === 3 ? null : sealJson({ text: 'Avis rédigé dans le dossier.' }, `opinion_requests|${id}|answer`));
+  }
+
+  // A current orthopaedic inpatient operated tomorrow, and a hip replacement in four days.
+  const leroux = createPatient({ birthName: 'LEROUX', givenNames: 'Annie', sex: 'F', birthDate: '1962-03-08', phone: '06 22 33 44 55', gp: { name: 'Dr Claire Fournier', mssante: 'claire.fournier@demo.mssante.fr' } }, SYS, 'carte_vitale');
+  const e10 = createEncounter(leroux.id, 'hospitalisation', 'CHIR', { reason: 'Fracture du poignet gauche (chute)' }, SYS);
+  backdate(e10.id, 20);
+  assignBed(e10.id, 'CHIR-B1A', SYS);
+  clin(leroux.id, e10.id, 'diagnostic', { label: 'Fracture de l\'extrémité distale du radius gauche' }, { id: drChir.id, role: 'Médecin' }, 19);
+  const tomorrow = day(1);
+  const cw = requestCase({ patientId: leroux.id, encounterId: e10.id, procedure: 'Ostéosynthèse de l\'extrémité distale du radius par plaque', side: 'gauche', durationMin: 75, material: [{ label: 'Plaque radius distal (stock)', loaned: false }] }, drChir);
+  programCase(cw, { room: 'Salle 2', day: tomorrow, start: '10:00' }, secr);
+  validateAnaesthesia(cw, anest);
+
+  const robin = createPatient({ birthName: 'ROBIN', givenNames: 'Michel', sex: 'M', birthDate: '1955-06-21', phone: '06 77 88 99 00', address: { line: '7 rue des Écoles', postalCode: '75005', city: 'Paris' } }, SYS, 'carte_vitale');
+  const ch = requestCase({ patientId: robin.id, procedure: 'Prothèse totale de hanche', side: 'droit', durationMin: 120, material: [{ label: 'Ancillaire de pose (prêt fournisseur)', loaned: true }, { label: 'Implants cotyle et tige', loaned: true }],
+    anticoag: { drug: 'Apixaban', stopDaysBefore: 2, instruction: `dernière prise le ${new Date(Date.now() + 1 * 86_400_000).toLocaleDateString('fr-FR')} au soir` } }, drChir);
+  programCase(ch, { room: 'Salle 1', day: day(4), start: '08:30' }, secr);
+  // Request waiting for a result: cannot be programmed until the MRI is read.
+  const hold = requestCase({ patientId: pool[2].id, procedure: 'Arthroscopie de genou (méniscectomie)', side: 'droit', durationMin: 45, ambulatory: true }, drChir);
+  setHold(hold, 'IRM du genou droit (compte rendu attendu)');
+  // Cancelled three days ago for a missing device and never reprogrammed: the agent will raise it.
+  const lost = requestCase({ patientId: pool[5].id, procedure: 'Prothèse totale de genou', side: 'gauche', durationMin: 110, material: [{ label: 'Implant genou taille 4 (prêt)', loaned: true }] }, drChir);
+  programCase(lost, { room: 'Salle 3', day: day(-3), start: '09:00' }, secr);
+  cancelCase(lost, 'materiel', secr);
+  run("UPDATE theatre_cases SET cancelled_at = ? WHERE id = ?", ago(72), lost);
+  run("UPDATE patient_messages SET status = 'annule' WHERE case_id = ?", lost);
+  void ids;
+}
+
 /** Bump when the demo data changes: running deployments then reset to the new demo data. */
-export const SEED_VERSION = 3;
+export const SEED_VERSION = 4;
 export const seedIsCurrent = () => (get<{ value: number }>("SELECT value FROM counters WHERE name = 'seed_version'")?.value ?? 0) === SEED_VERSION;
 
 export async function seedIfEmpty() {

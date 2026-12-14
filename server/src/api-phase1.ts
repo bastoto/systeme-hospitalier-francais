@@ -8,6 +8,7 @@ import { markSeen, recordReevaluation, sweepEd, takeOwnership, trackingFor, ED_P
 import { answerOpinion, cancelOpinion, opinionsForEncounter, opinionsForUnit, requestOpinion, sweepOpinions, OPINION_SLA_MIN } from './modules/opinions.ts';
 import { cancelBedRequest, cellOpen, createBedRequest, forecast, listDestinations, openBedRequests, proposeBed, refusalStats, refuseBedRequest, REFUSAL_REASONS, CELL_HOURS } from './modules/bedrequests.ts';
 import { avoidableDaysByReason, forecastFor, markMedicallyFit, setDelayReason, setForecastDate, sweepDischarges, DELAY_REASONS } from './modules/dischargeforecast.ts';
+import { sweepPhase2 } from './api-phase2.ts';
 import { createMeasure, endMeasure, endRestraint, getMeasure, jldFile, listMeasures, markJldInformed, register, renewRestraint, signDocument, startRestraint, sweepPsy, MODES, RULES, RESTRAINT_RULES } from './modules/psy.ts';
 
 type Body = Record<string, any>;
@@ -20,6 +21,7 @@ export function sweepAll() {
   sweepOpinions();
   sweepDischarges();
   sweepPsy();
+  sweepPhase2();
 }
 
 function encounterFor(req: FastifyRequest, write = false) {

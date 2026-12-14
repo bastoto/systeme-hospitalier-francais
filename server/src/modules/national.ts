@@ -83,6 +83,37 @@ export function cdriLookup(nir: string) {
   return { amo: { ...p.amo, source: 'cdri', readAt: now() }, amc: p.amc ? { ...p.amc, source: 'cdri' } : null };
 }
 
+/**
+ * Other external channels, simulated the same way (ViaTrajectoire, SPEI transport e-prescription,
+ * transport platform, OSCOUR RPU file, EFS, teleradiology, regional cancer record (DCC), civil
+ * registry, screening centre, ARS adverse-event portal, SMS, push notifications).
+ */
+export function sendExternal(channel: string, summary: string, recipient?: string, ref?: string) {
+  record(channel, summary, recipient, ref);
+}
+
+type Med = { name: string; dose: string; date?: string };
+/** Dossier pharmaceutique (community dispensations, last 4 months), simulated per demo NIR. */
+const DP: Record<number, Med[]> = {
+  1: [{ name: 'Metformine 1000 mg', dose: '1 cp matin et soir' }, { name: 'Tiotropium', dose: '1 inhalation par jour' }, { name: 'Atorvastatine 20 mg', dose: '1 cp le soir' }],
+  3: [{ name: 'Amlodipine 5 mg', dose: '1 cp le matin' }, { name: 'Apixaban 2,5 mg', dose: '1 cp matin et soir' }, { name: 'Zolpidem 10 mg', dose: '1 cp au coucher' }, { name: 'Paracétamol 1 g', dose: 'si douleur, 3 fois par jour maximum' }],
+};
+/** Treatments listed in the last documents of the DMP (Mon espace santé), simulated per demo NIR. */
+const DMP_MEDS: Record<number, Med[]> = {
+  1: [{ name: 'Metformine 1000 mg', dose: '1 cp matin et soir' }, { name: 'Tiotropium', dose: '1 inhalation par jour' }],
+  3: [{ name: 'Apixaban 2,5 mg', dose: '1 cp matin et soir' }, { name: 'Amlodipine 5 mg', dose: '1 cp le matin' }, { name: 'Furosémide 40 mg', dose: '1 cp le matin' }],
+};
+export function dpDispensations(nir: string) {
+  record('dp', 'Consultation du dossier pharmaceutique (DP)');
+  const i = REGISTRY.findIndex((r) => r.nir === nir);
+  return { pharmacy: 'Pharmacie des Tilleuls (démo) — pharmacie.tilleuls@demo.mssante.fr', items: DP[i] ?? [] };
+}
+export function dmpTreatments(nir: string) {
+  record('dmp', 'Consultation du DMP : traitements des derniers documents');
+  const i = REGISTRY.findIndex((r) => r.nir === nir);
+  return DMP_MEDS[i] ?? [];
+}
+
 export function sendMssante(recipient: string, subject: string, ref: string) {
   record('mssante', `MSSanté : ${subject}`, recipient, ref);
 }

@@ -26,7 +26,7 @@ import { countReuse } from './workflows.ts';
 
 type Body = Record<string, any>;
 const author = (u: User) => ({ id: u.id, name: u.display_name, rpps: u.rpps });
-const CLINICAL_DOCS = ['lettre_liaison', 'transport', 'arret_travail', 'demande_smr'];
+const CLINICAL_DOCS = ['lettre_liaison', 'transport', 'arret_travail', 'demande_smr', 'ordonnance_sortie', 'demande_had', 'pps', 'fiche_rcp', 'conciliation', 'certificat_accouchement', 'cs8_naissance', 'carte_depistage'];
 
 function summary(p: Patient) {
   const enc = activeEncounter(p.id);
@@ -410,7 +410,7 @@ export function registerApi(app: FastifyInstance) {
     if ((req.body as Body)?.confirmReviewed !== true) throw new HttpError(400, 'Confirmez avoir relu le document');
     validateDocument(doc.id, author(u));
     trace(req, u, 'validation_document', doc.patientId, doc.template);
-    const runs = await emit('document.validated', { id: doc.id }, u.username);
+    const runs = await emit('document.validated', { id: doc.id, userId: u.id }, u.username);
     return { ok: true, runs };
   });
 
