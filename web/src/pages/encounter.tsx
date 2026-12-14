@@ -5,6 +5,7 @@ import { can, type Me } from '../App.tsx';
 import { BedPicker, bedPlace } from './beds.tsx';
 import { BedRequestCard, EdCard, ForecastCard, OpinionsTab } from './phase1.tsx';
 import { EdPackCard, ParcoursTab, RpuTab, TransportCard } from './phase2.tsx';
+import { DictationPanel, EigsCard, ExamensTab, MedsTab } from './phase3.tsx';
 
 const KIND: Record<string, [string, IconName]> = {
   note: ['Notes et observations', 'file'], allergie: ['Allergies', 'alert'], traitement: ['Traitements', 'activity'], diagnostic: ['Diagnostics', 'stethoscope'], resultat: ['Résultats', 'list'], constantes: ['Constantes', 'activity'],
@@ -24,6 +25,8 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
     ['tri', 'Tri IOA', 'siren', can(me, 'encounter.triage') && e.kind === 'urgence'],
     ['clinique', 'Dossier clinique', 'stethoscope', can(me, 'clinical.read')],
     ['avis', 'Avis', 'message', can(me, 'clinical.read') && clinicalAccess],
+    ['examens', 'Examens', 'scan', can(me, 'clinical.read') && clinicalAccess],
+    ['medicaments', 'Médicaments', 'pill', can(me, 'clinical.read') && clinicalAccess && e.kind !== 'urgence'],
     ['parcours', 'Parcours de sortie', 'route', e.kind !== 'urgence' && (can(me, 'orientation.checklist') || can(me, 'orientation.social') || can(me, 'orientation.medical'))],
     ['rpu', 'RPU', 'list', e.kind === 'urgence' && (can(me, 'rpu.write') || can(me, 'rpu.validate'))],
     ['sortie', 'Sortie', 'door', can(me, 'encounter.discharge')],
@@ -54,6 +57,8 @@ export function EncounterPage({ me, id }: { me: Me; id: string }) {
       {tab === 'avis' && <OpinionsTab me={me} data={r.data} />}
       {tab === 'parcours' && <ParcoursTab me={me} data={r.data} />}
       {tab === 'rpu' && <RpuTab me={me} data={r.data} />}
+      {tab === 'examens' && <ExamensTab me={me} data={r.data} />}
+      {tab === 'medicaments' && <MedsTab me={me} data={r.data} />}
       {tab === 'documents' && <Documents me={me} data={r.data} onDone={() => void r.reload()} />}
     </>
   );
@@ -99,6 +104,7 @@ function Summary({ me, data, onDone }: { me: Me; data: any; onDone: (runs?: any[
           </Card>
         )}
         <BedRequestCard me={me} data={data} onDone={onDone} />
+        <EigsCard me={me} data={data} />
         {picking && <BedPicker me={me} encounter={{ id: e.id, unit: e.unit, bedId: e.bedId }} patientName={data.patient.name} onClose={() => setPicking(false)} onDone={() => { setPicking(false); onDone(); }} />}
         <Card title="Mouvements" icon="activity" flush>
           <div className="list">{data.movements.map((m: any) => <ListItem key={m.id} icon={m.kind === 'sortie' ? 'door' : m.kind === 'admission' ? 'userPlus' : 'bed'} title={m.kind.replace('_', ' ')} sub={[m.from_unit, m.to_unit].filter(Boolean).join(' → ') + (m.bed_id ? ` · ${m.bed_id}` : '')} meta={<span className="xs muted">{fmtDateTime(m.at)}</span>} />)}</div>
@@ -176,6 +182,7 @@ function Clinical({ me, data, onDone }: { me: Me; data: any; onDone: () => void 
   const groups = ['allergie', 'diagnostic', 'traitement', 'resultat', 'constantes', 'note'];
   return (
     <>
+      <DictationPanel me={me} data={data} onDone={onDone} />
       {can(me, 'clinical.write') && (
         <div className="tabs">{Object.keys(fields).map((k) => <button key={k} onClick={() => { setAdding(k); setF({}); }}><Icon name="plus" size={15} />{KIND[k][0].split(' ')[0]}</button>)}</div>
       )}

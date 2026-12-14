@@ -13,6 +13,8 @@ const TASK_ICON: Record<string, IconName> = {
   ed_premier_contact: 'timer', ed_reevaluation: 'refresh', avis_demande: 'message', avis_relance: 'message', avis_recu: 'message',
   sortie_retard: 'door', psy_echeance: 'scale', psy_contention: 'lock', psy_jld_info: 'scale',
   orientation_social: 'route', orientation_accord: 'route', orientation_relance: 'route', transport_commande: 'truck',
+  imagerie_validation: 'scan', imagerie_refus: 'scan', imagerie_cr: 'scan', transfusion_controle: 'droplet', conciliation_ecart: 'pill',
+  rcp_decision: 'ribbon', rcp_pps: 'ribbon', naissance_declaration: 'baby', naissance_depistage: 'baby', eigs_validation: 'alert', eigs_partie2: 'alert',
   bloc_materiel: 'scissors', bloc_anesthesie: 'scissors', bloc_appel: 'phone', bloc_reprogrammer: 'calendar', codage_bloque: 'list',
 };
 
@@ -21,6 +23,13 @@ function openTask(x: any) {
   if (x.kind.startsWith('orientation_') && x.encounter_id) return go(`/sejours/${x.encounter_id}?tab=parcours`);
   if (x.kind === 'transport_commande') return go('/transports');
   if (x.kind.startsWith('bloc_')) return go('/bloc');
+  if (x.kind === 'imagerie_validation') return go('/imagerie');
+  if (['imagerie_refus', 'imagerie_cr', 'transfusion_controle'].includes(x.kind) && x.encounter_id) return go(`/sejours/${x.encounter_id}?tab=examens`);
+  if (x.kind === 'conciliation_ecart' && x.encounter_id) return go(`/sejours/${x.encounter_id}?tab=medicaments`);
+  if (x.kind === 'rcp_decision') return go('/rcp');
+  if (x.kind === 'rcp_pps' && x.ref) return go(`/documents/${x.ref}`);
+  if (x.kind.startsWith('naissance_')) return go('/maternite');
+  if (x.kind.startsWith('eigs_')) return go('/qualite');
   if (['validation_lettre', 'transport'].includes(x.kind) && x.ref) return go(`/documents/${x.ref}`);
   if (['bionettoyage', 'conflit_lit', 'demande_lit'].includes(x.kind)) return go('/lits');
   if (['avis_demande', 'avis_relance'].includes(x.kind)) return go('/avis');

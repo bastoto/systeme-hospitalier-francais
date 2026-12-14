@@ -76,6 +76,17 @@ Phase 2 features (capture once, produce many outputs):
 16. **`dim`**: *Codage et RPU*. Stays blocked by a missing discharge or operative report, a task to the doctors, coding where every code must cite evidence from the record; RPU validation and the OSCOUR extract.
 17. **`qualite`**: *Indicateurs et qualité*. Discharge-letter criteria, flow, ED, theatre, transport, billing and coding indicators computed from the data, with a monthly report signed and sealed by its hash.
 
+Phase 3 features (wider departments and deeper integration):
+
+18. **`dr.urg`** then **`dr.radio`**: BENALI → *Examens*. A structured imaging request (nine clinical situations, Rennes model) with creatinine, allergies, pregnancy and anticoagulant read from the record; the radiologist validates the protocol or proposes an alternative (*Imagerie*), the teleradiology request is generated once from the same object, and the report returns to the record.
+19. **`ide.cardio`**: ROUSSEAU → *Examens*. An electronic blood-product order to the EFS, checked against two ABO-RH determinations and an antibody screen under 72 h; reception, bedside control (confirmed by the nurse, never replaced by software), transfusion and traceability are timestamped.
+20. **`pharma`** / **`dr.med`**: *Conciliations* → BERNARD → *Médicaments*. DMP, pharmacy record (DP), previous stays and prescription are loaded; the pharmacist confirms the medication history, the doctor classifies each discrepancy; the discharge sheet goes to the community pharmacist by MSSanté.
+21. **`cadre.med`**: *Planning*. Four weeks of rosters checked against the public-hospital rules (12 h shift, 12 h daily rest, 36 h weekly rest, 48 h a week); an absence starts the replacement cascade (pool, recall, part-time hours, short contracts, agency) with compliant candidates only; planned versus badged hours; doctors' half-days and additional working time.
+22. **`dr.med`**: *RCP cancérologie* → MOULIN. The file is pre-filled from the record and refused while incomplete; one decision produces the RCP report, the PPS and the GP letter, and feeds the regional cancer record (DCC).
+23. **`sf`**: *Naissances*. One birth entry produces the child's identity, the delivery certificate, the CS8 birth section, the screening card and the PMSI data, with the 5-day declaration and 48–72 h screening deadlines.
+24. **`qualite`** / **`dr.urg`**: an EIGS draft built from the stay's timeline (no identity, no clinical text); part 1 is sent only after the clinician and the quality manager validate, part 2 is tracked over 3 months.
+25. **`dr.med`**: any stay → *Dossier clinique*. Voxtral dictation and ambient transcription (patient informed, no objection), audio never stored, draft notes outside the record until their author validates them; without a model, typed text follows the same path.
+
 ## Bed placement rights
 
 The rights follow French practice:
@@ -120,6 +131,8 @@ Configuration (environment variables):
 | `SHF_KEYRING` | Encryption keyring shared by all instances (JSON). Production would use an HSM / KMS held by the hospital. |
 
 ## Sovereign AI: Mistral, hosted in the hospital
+
+Speech uses **Voxtral** through the same kind of OpenAI-compatible endpoint (`/audio/transcriptions`): set `VOXTRAL_BASE_URL` and `VOXTRAL_MODEL` (defaults: the Mistral endpoint and `voxtral-mini`). Without a reachable model, dictation falls back to typed text.
 
 The platform talks to any **OpenAI-compatible endpoint** serving Mistral models inside the hospital network: vLLM, Ollama, llama.cpp, or Mistral's on-premise offer. Configure it with environment variables:
 
@@ -183,8 +196,17 @@ server/src/
     coding.ts        coding readiness, evidence-linked stay record, month-end exhaustiveness
     indicators.ts    indicator factory and signed monthly reports
     time.ts          Paris wall-clock helpers
+    imaging.ts       structured imaging requests, radiologist decision, teleradiology, report back to the record
+    transfusion.ts   electronic blood-product orders, pre-transfusion checks, timestamped steps
+    reconciliation.ts medication reconciliation: sources, BMO, discrepancies, discharge sheet
+    roster.ts        roster rules engine, replacement cascade, badge counters, medical time
+    rcp.ts           oncology RCP file, completeness, report + PPS + GP letter from one decision
+    birth.ts         birth data set and its documents and deadlines
+    eigs.ts          serious adverse events: timeline, joint validation, part 1 and part 2
+    dictation.ts     Voxtral dictation and ambient transcription, draft notes
   api-phase1.ts      routes for the Phase 1 features, deadline sweeps
   api-phase2.ts      routes for the Phase 2 features
+  api-phase3.ts      routes for the Phase 3 features
   seed.ts            fictitious demo data
 web/src/             React interface (French), one workspace per role
 reports/             research study
@@ -193,7 +215,7 @@ research_notes/      detailed research notes behind the report
 
 ## Status and next steps
 
-- **Done:** research studies; working proof of concept for the five priority use cases, the hardware-ready bed fleet, and Phase 1 of the department plan (ED ownership and clocks, specialist opinions, complete bed requests with forecast and automatic ROR feed, forecast discharge dates with delay reasons, psychiatry legal-deadline engine), and Phase 2 (ViaTrajectoire and home discharge, ED discharge pack, transport e-prescription and ordering, theatre reprogramming by cloning with patient reminders, RPU and billing from one visit, coding readiness, indicator factory). Deadlines, codes and allocations are deterministic rules, never AI.
+- **Done:** research studies; working proof of concept for the five priority use cases, the hardware-ready bed fleet, and Phase 1 of the department plan (ED ownership and clocks, specialist opinions, complete bed requests with forecast and automatic ROR feed, forecast discharge dates with delay reasons, psychiatry legal-deadline engine), and Phase 2 (ViaTrajectoire and home discharge, ED discharge pack, transport e-prescription and ordering, theatre reprogramming by cloning with patient reminders, RPU and billing from one visit, coding readiness, indicator factory). Phase 3 is done too (structured imaging and teleradiology, electronic blood-product orders, medication reconciliation, roster and replacement engine, RCP/PPS single entry, birth data set, EIGS drafting, Voxtral dictation). Deadlines, codes, allocations and safety checks are deterministic rules, never AI; AI only drafts text that a professional validates.
 - **Next:**
   - a FHIR R4 API facade over the data model;
   - certified connectors (INSi, SESAM-Vitale/ApCV, CDRi, MSSanté, DMP, ROR);

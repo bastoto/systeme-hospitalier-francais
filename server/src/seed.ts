@@ -23,7 +23,14 @@ import { answerTarget, createOrientation, DIRECTORY as ORI_DIR, sendOrientation,
 import { CARRIERS as TRANSPORT_CARRIERS, orderTransport, prescribeTransport } from './modules/transport.ts';
 import { cancelCase, programCase, requestCase, ROOMS as TH_ROOMS, setHold, validateAnaesthesia } from './modules/theatre.ts';
 import { saveRpu } from './modules/rpu.ts';
-import { parisDay, parisISO } from './modules/time.ts';
+import { addDays, parisDay, parisISO, weekday } from './modules/time.ts';
+import { decideImaging, reportImaging, requestImaging } from './modules/imaging.ts';
+import { deliver as deliverBlood, orderBlood } from './modules/transfusion.ts';
+import { startReconciliation, updateBmo } from './modules/reconciliation.ts';
+import { CODES as ROSTER_CODES, openReplacement, setShift } from './modules/roster.ts';
+import { createRcp, updateRcp } from './modules/rcp.ts';
+import { declareBirth } from './modules/birth.ts';
+import { draftEigs, validateEigs } from './modules/eigs.ts';
 
 /** Fictitious demonstration data. No real person, hospital or practitioner is represented. */
 
@@ -49,6 +56,11 @@ const USERS = [
   ['dr.anest', 'Nadia Ferrand', 'medecin', 'BLOC', '10000000082'],
   ['cadre.bloc', 'Laurence Boyer', 'cadre', 'BLOC', null],
   ['social', 'Agnès Morin', 'assistant_social', null, null],
+  ['dr.radio', 'Vincent Aubry', 'medecin', 'IMG', '10000000090'],
+  ['pharma', 'Bruno Lefort', 'pharmacien', null, null],
+  ['ide.cardio', 'Sophie Arnaud', 'infirmier', 'CARDIO', null],
+  ['cadre.med', 'Christine Lemaire', 'cadre', 'MED', null],
+  ['sf', 'Lucie Perret', 'sage_femme', 'MAT', null],
   ['qualite', 'Bertrand Joly', 'qualite', null, null],
   ['lits', 'Olivier Perrin', 'gestionnaire_lits', null, null],
   ['idv', 'Nathalie Colin', 'identitovigilance', null, null],
@@ -130,7 +142,9 @@ export async function seed() {
     ('MED', 'Médecine polyvalente', 'hospitalisation', '1er étage', 'ROR-DEMO-MED'),
     ('CHIR', 'Chirurgie orthopédique', 'hospitalisation', '2e étage', 'ROR-DEMO-CHIR'),
     ('CARDIO', 'Cardiologie', 'hospitalisation', '3e étage', 'ROR-DEMO-CARDIO'),
-    ('PSY', 'Psychiatrie adulte', 'hospitalisation', '4e étage', 'ROR-DEMO-PSY')`);
+    ('PSY', 'Psychiatrie adulte', 'hospitalisation', '4e étage', 'ROR-DEMO-PSY'),
+    ('MAT', 'Maternité', 'hospitalisation', '5e étage', 'ROR-DEMO-MAT')`);
+  layout('MAT', 'Ch. 5', 6, 1, 'lit');
   layout('URG', 'Box ', 8, 1, 'box');
   layout('UHCD', 'UHCD ', 6, 1, 'lit');
   layout('MED', 'Ch. 1', 8, 2, 'lit');
@@ -250,6 +264,7 @@ export async function seed() {
 
   await seedPhase1(ids, { e1, e2, e3, e4, e5, e7, e8, e9 });
   await seedPhase2(ids, { e1, e2, e3, e4, e5 });
+  await seedPhase3({ e2, e5, e7, e8 });
 
   /* --- Connected-device fleet (simulated hardware) --- */
   for (const [kind, bedId] of [['bouton_lit', 'MED-B1A'], ['bouton_lit', 'MED-B2B'], ['bouton_lit', 'MED-B5B'], ['bouton_lit', 'CHIR-B2A'], ['balise_ble', 'URG-BR1'], ['balise_ble', 'URG-BR2']] as const) {
@@ -583,8 +598,107 @@ async function seedPhase2(ids: Record<string, string>, enc: Record<string, { id:
   void ids;
 }
 
+/* ---------------- Phase 3 demo data ---------------- */
+
+async function seedPhase3(enc: Record<string, { id: string; patientId: string }>) {
+  const u = (x: string) => get<{ id: string; display_name: string; role: string; unit: string | null; rpps: string | null }>('SELECT id, display_name, role, unit, rpps FROM users WHERE username = ?', x)!;
+  const drUrg = u('dr.urg'), drCardio = u('dr.cardio'), drMed = u('dr.med'), radio = u('dr.radio'), pharma = u('pharma'), sf = u('sf'), cadre = u('cadre.med');
+  const as = (x: { id: string }, role: string) => ({ id: x.id, role });
+
+  /* Imaging: CT angiography for the chest pain, waiting for the radiologist; the UHCD head CT reported. */
+  requestImaging(enc.e5.id, { situation: 'aorte', modality: 'TDM', urgency: 'urgente', question: 'Douleur thoracique constrictive, asymétrie tensionnelle ? Éliminer une dissection aortique avant anticoagulation.', pregnancy: 'non' }, drUrg);
+  run('UPDATE imaging_requests SET requested_at = ? WHERE encounter_id = ?', ago(0.4), enc.e5.id);
+  const tc = requestImaging(enc.e7.id, { situation: 'tc', modality: 'TDM', urgency: 'urgente', question: 'Chute de sa hauteur sous anticoagulant, recherche d\'hémorragie intracrânienne.' }, drUrg);
+  decideImaging(tc, { accept: true, protocol: 'TDM cérébrale sans injection', telerad: true }, radio);
+  reportImaging(tc, { report: 'Pas d\'hémorragie intra ou extra-axiale. Pas de fracture.', conclusion: 'Pas de lésion traumatique intracrânienne.' }, radio);
+  run('UPDATE imaging_requests SET requested_at = ?, decided_at = ?, telerad_sent_at = ?, done_at = ?, report_at = ?, seen_at = ? WHERE id = ?', ago(13.5), ago(13.3), ago(13.3), ago(12.9), ago(12.6), ago(12.2), tc);
+  run("UPDATE tasks SET status = 'fait' WHERE kind = 'imagerie_cr' AND ref = ?", tc);
+  run("UPDATE clinical_items SET created_at = ? WHERE encounter_id = ? AND kind = 'resultat'", ago(12.6), enc.e7.id);
+
+  /* Blood products: anaemia in cardiology, two red-cell units delivered, waiting for the ward. */
+  clin(enc.e8.patientId, enc.e8.id, 'resultat', { label: 'Hémoglobine', value: '7,1 g/dL' }, as(drCardio, 'Médecin'), 22);
+  clin(enc.e8.patientId, enc.e8.id, 'resultat', { label: 'Groupe ABO-RH1 (1re détermination)', value: 'A RH1' }, as(drCardio, 'Médecin'), 21);
+  clin(enc.e8.patientId, enc.e8.id, 'resultat', { label: 'Groupe ABO-RH1 (2e détermination)', value: 'A RH1' }, as(drCardio, 'Médecin'), 20);
+  clin(enc.e8.patientId, enc.e8.id, 'resultat', { label: 'RAI (recherche d\'agglutinines irrégulières)', value: 'Négative' }, as(drCardio, 'Médecin'), 20);
+  updatePatient(enc.e8.patientId, { idDocument: { type: 'CNI', checkedBy: 'Isabelle Leroy', checkedAt: now() } }, SYS, 'piece_identite');
+  const bo = orderBlood(enc.e8.id, { products: [{ type: 'CGR', qty: 2 }], indication: 'Anémie à 7,1 g/dL mal tolérée chez un insuffisant cardiaque', urgency: 'P' }, drCardio);
+  deliverBlood(bo.id, drCardio);
+  run('UPDATE blood_orders SET prescribed_at = ?, sent_at = ?, delivered_at = ? WHERE id = ?', ago(2), ago(2), ago(0.3), bo.id);
+
+  /* Medication reconciliation for Mr Bernard (88): sources loaded, lines confirmed, discrepancies for the doctor. */
+  for (const [name, dose] of [['Amlodipine 5 mg', '1 cp le matin'], ['Paracétamol 1 g', '1 g 3 fois par jour'], ['Enoxaparine 4000 UI', '1 injection sous-cutanée par jour']]) {
+    clin(enc.e2.patientId, enc.e2.id, 'traitement', { name, dose, context: 'sejour' }, as(drMed, 'Médecin'), 28);
+  }
+  const rc = startReconciliation(enc.e2.id, 'entree', pharma);
+  updateBmo(rc, { confirm: ['amlodipine', 'apixaban', 'zolpidem', 'paracetamol', 'furosemide'] }, pharma);
+  run('UPDATE med_reconciliations SET started_at = ? WHERE id = ?', ago(6), rc);
+
+  /* Rosters: medicine ward, four weeks around today; badges for past days; one rule broken; one absence today. */
+  const names: [string, string, number][] = [['Julien Fabre', 'IDE', 1], ['Aïcha Benali', 'IDE', 1], ['Romain Pichon', 'IDE', 1], ['Céline Marchetti', 'IDE', 1], ['Hugo Lambert', 'IDE', 1], ['Nadia Rousset', 'IDE', 1], ['Pauline Vidal', 'IDE', 0.8], ['Marc Olivier', 'IDE', 1],
+    ['Fatou Diallo', 'AS', 1], ['Jérôme Caron', 'AS', 1], ['Sandra Lopes', 'AS', 1], ['Kevin Morel', 'AS', 1], ['Dr Karim Haddad', 'PH', 1], ['Dr Élise Roy', 'PH', 1]];
+  const pattern = ['J', 'J', 'R', 'R', 'J', 'J', 'R', 'R', 'J', 'J', 'R', 'R', 'J', 'R'];
+  const asPattern = ['M', 'M', 'M', 'R', 'R', 'S', 'S', 'S', 'R', 'R'];
+  let mon = parisDay(); while (weekday(mon) !== 1) mon = addDays(mon, -1);
+  const start = addDays(mon, -7), today = parisDay();
+  const staffIds: Record<string, string> = {};
+  for (const [i, [name, grade, quota]] of names.entries()) {
+    const id = crypto.randomUUID(); staffIds[name] = id;
+    run('INSERT INTO staff(id, name, grade, unit, quota, user_id) VALUES (?,?,?,?,?,?)', id, name, grade, 'MED', quota, name === 'Julien Fabre' ? u('ide.med').id : name === 'Dr Karim Haddad' ? drMed.id : null);
+    for (let d = 0; d < 28; d++) {
+      const day = addDays(start, d);
+      const code = grade === 'PH' ? (weekday(day) === 0 || weekday(day) === 6 ? (i === 12 && weekday(day) === 6 ? 'N' : 'R') : 'JM') : grade === 'AS' ? asPattern[(d + i * 3) % asPattern.length] : pattern[(d + i * 2) % pattern.length];
+      run('INSERT INTO shifts(id, staff_id, day, code, source) VALUES (?,?,?,?,?)', crypto.randomUUID(), id, day, code, 'cycle');
+      const c = ROSTER_CODES[code];
+      if (c.work && c.start && c.end && day < today) {
+        const late = (d * 7 + i * 13) % 35;
+        run('INSERT INTO time_events(staff_id, at, kind) VALUES (?,?,?)', id, parisISO(day, c.start[0], c.start[1] - 5), 'entree');
+        const endDay = c.end[0] < c.start[0] ? addDays(day, 1) : day;
+        run('INSERT INTO time_events(staff_id, at, kind) VALUES (?,?,?)', id, parisISO(endDay, c.end[0], c.end[1] + late), 'sortie');
+      }
+    }
+  }
+  // A "soir puis matin" swap that breaks the 12 h daily rest, to show the rules engine.
+  const cm = staffIds['Céline Marchetti'];
+  const codeOn = (dd: string) => get<{ code: string }>('SELECT code FROM shifts WHERE staff_id = ? AND day = ?', cm, dd)?.code;
+  for (let k = 2; k < 12; k++) if (codeOn(addDays(today, k)) === 'J' && codeOn(addDays(today, k + 1)) === 'J') { setShift(cm, addDays(today, k), 'S', 'echange'); setShift(cm, addDays(today, k + 1), 'M', 'echange'); break; }
+  for (const [name, unit] of [['Inès Garnier', 'POOL'], ['Thomas Bertin', 'POOL'], ['Claire Joubert', 'VACATAIRES'], ['Samir Haddou', 'VACATAIRES']] as const) {
+    const id = crypto.randomUUID();
+    run('INSERT INTO staff(id, name, grade, unit, quota) VALUES (?,?,?,?,?)', id, name, 'IDE', unit, 1);
+    for (let d = 0; d < 28; d++) run('INSERT INTO shifts(id, staff_id, day, code, source) VALUES (?,?,?,?,?)', crypto.randomUUID(), id, addDays(start, d), unit === 'POOL' && d % 3 === 0 ? 'J' : 'R', 'cycle');
+  }
+  const absent = names.filter(([, g]) => g === 'IDE').map(([n]) => n).find((n) => get<{ code: string }>('SELECT code FROM shifts WHERE staff_id = ? AND day = ?', staffIds[n], addDays(today, 1))?.code === 'J');
+  if (absent) openReplacement({ staffId: staffIds[absent], day: addDays(today, 1), reason: 'maladie' }, cadre);
+
+  /* Oncology: colon tumour found during an anaemia work-up; RCP file pre-filled, incomplete. */
+  const moulin = createPatient({ birthName: 'MOULIN', givenNames: 'Danielle', sex: 'F', birthDate: '1959-10-04', phone: '06 44 55 66 77', gp: { name: 'Dr Claire Fournier', mssante: 'claire.fournier@demo.mssante.fr' } }, SYS, 'carte_vitale');
+  const em = createEncounter(moulin.id, 'hospitalisation', 'MED', { reason: 'Bilan d\'anémie ferriprive' }, SYS);
+  backdate(em.id, 70); assignBed(em.id, 'MED-B4B', SYS);
+  clin(moulin.id, em.id, 'diagnostic', { label: 'Anémie ferriprive' }, as(drMed, 'Médecin'), 69);
+  clin(moulin.id, em.id, 'resultat', { label: 'Coloscopie', value: 'Lésion bourgeonnante du sigmoïde à 25 cm de la marge anale, biopsiée' }, as(drMed, 'Médecin'), 48);
+  clin(moulin.id, em.id, 'resultat', { label: 'Anatomopathologie (biopsie colique)', value: 'Adénocarcinome lieberkühnien bien différencié' }, as(drMed, 'Médecin'), 20);
+  clin(moulin.id, em.id, 'resultat', { label: 'Scanner thoraco-abdomino-pelvien', value: 'Épaississement sigmoïdien, pas de lésion secondaire hépatique ni pulmonaire' }, as(drMed, 'Médecin'), 18);
+  const rf = createRcp(moulin.id, em.id, 'digestif', drMed);
+  updateRcp(rf, { history: 'Hypertension artérielle traitée ; pas d\'antécédent chirurgical abdominal.' });
+  setForecastDate(em.id, day(2), drMed.id);
+
+  /* Maternity: a birth yesterday (screening due from 48 h), a mother in labour. */
+  const legrand = createPatient({ birthName: 'LEGRAND', givenNames: 'Camille', sex: 'F', birthDate: '1995-02-17', phone: '06 12 12 12 12', address: { line: '15 rue Saint-Maur', postalCode: '75011', city: 'Paris' } }, SYS, 'carte_vitale');
+  const el = createEncounter(legrand.id, 'hospitalisation', 'MAT', { reason: 'Accouchement à terme' }, SYS);
+  backdate(el.id, 34); assignBed(el.id, 'MAT-B1', SYS);
+  const b = declareBirth(el.id, { bornAt: ago(30), sex: 'F', weightG: 3280, lengthCm: 49, headCm: 34, termWeeks: 39, termDays: 4, delivery: 'voie_basse', apgar1: 9, apgar5: 10, childBirthName: 'LEGRAND', childGivenNames: 'Jade', rank: 1, declarantName: sf.display_name }, sf);
+  run('UPDATE births SET declared_at = ? WHERE id = ?', ago(29), b.id);
+  const tessier = createPatient({ birthName: 'TESSIER', givenNames: 'Inès', sex: 'F', birthDate: '1991-08-30', phone: '06 34 34 34 34' }, SYS, 'carte_vitale');
+  const et = createEncounter(tessier.id, 'hospitalisation', 'MAT', { reason: 'Travail spontané à 40 SA' }, SYS);
+  backdate(et.id, 3); assignBed(et.id, 'MAT-B3', SYS);
+
+  /* A serious adverse event being declared: fall in the short-stay unit, validated by the clinician. */
+  clin(enc.e7.patientId, enc.e7.id, 'note', { title: 'Événement', text: 'Chute dans la chambre lors d\'un lever seul, douleur de hanche droite.' }, as(drUrg, 'Médecin'), 2);
+  const eg = await draftEigs(enc.e7.id, { nature: 'chute', consequence: 'deficit', occurredAt: ago(2), immediateMeasures: 'Radiographie : fracture du col fémoral droit, avis orthopédique, information de la famille.' }, drUrg);
+  validateEigs(eg, drUrg);
+}
+
 /** Bump when the demo data changes: running deployments then reset to the new demo data. */
-export const SEED_VERSION = 4;
+export const SEED_VERSION = 5;
 export const seedIsCurrent = () => (get<{ value: number }>("SELECT value FROM counters WHERE name = 'seed_version'")?.value ?? 0) === SEED_VERSION;
 
 export async function seedIfEmpty() {

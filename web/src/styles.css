@@ -420,3 +420,10 @@ select.small-select { width: auto; min-width: 130px; min-height: 34px; padding: 
 .grid-table tr:last-child td { border-bottom: 0; }
 .card .li .row .btn { white-space: nowrap; }
 @media (max-width: 560px) { .psy-items .li { flex-wrap: wrap; align-items: flex-start; } .psy-items .li > .row { width: 100%; padding-left: 52px; } }
+
+/* Phase 3: roster grid */
+.roster th, .roster td { text-align: center; padding: 6px 4px; white-space: nowrap; }
+.roster th:first-child, .roster td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 150px; }
+.roster .today { background: var(--brand-soft); }
+.roster .shift { width: 34px; height: 30px; border: 0; border-radius: 8px; font: 700 12px var(--font); cursor: pointer; }
+.roster .shift:disabled { cursor: default; opacity: .85; }

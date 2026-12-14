@@ -9,6 +9,7 @@ import { COOKIE, HttpError, sessionUser } from './auth.ts';
 import { registerApi } from './api.ts';
 import { registerPhase1 } from './api-phase1.ts';
 import { registerPhase2 } from './api-phase2.ts';
+import { registerPhase3 } from './api-phase3.ts';
 import './workflows.ts';
 import { seed, seedIfEmpty, seedIsCurrent } from './seed.ts';
 import { isEmpty, lockAndSync, publishAndRelease, releaseLock, replicationKind, replicationOn, resetShared } from './replication.ts';
@@ -78,7 +79,7 @@ app.addHook('onSend', async (req, reply, payload) => {
   reply.header('X-Frame-Options', 'DENY');
   reply.header('Cross-Origin-Opener-Policy', 'same-origin');
   reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-  reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  reply.header('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
   if (config.production) reply.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
   await finishReplication(req);
@@ -115,6 +116,7 @@ app.setErrorHandler((err, req, reply) => {
 registerApi(app);
 registerPhase1(app);
 registerPhase2(app);
+registerPhase3(app);
 
 // Built web app. Read from public/ when present, otherwise from the copy embedded at build time
 // (serverless hosts). A tiny handler instead of a plugin: path traversal is explicitly refused.

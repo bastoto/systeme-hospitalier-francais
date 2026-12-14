@@ -6,6 +6,7 @@ import { EncounterPage, DocumentPage } from './pages/encounter.tsx';
 import { BedsPage } from './pages/beds.tsx';
 import { OpinionsPage, PsyPage } from './pages/phase1.tsx';
 import { BlocPage, DimPage, OrientationsPage, QualitePage, TransportsPage } from './pages/phase2.tsx';
+import { EigsList, ImageriePage, MaternitePage, PharmaciePage, PlanningPage, RcpPage } from './pages/phase3.tsx';
 import { AutomationPage, BoardPage, IdentityVigilancePage, SecurityPage, TasksList, TasksPage } from './pages/misc.tsx';
 
 export type Me = { id: string; username: string; display_name: string; role: string; roleLabel: string; unit: string | null; perms: string[]; hospital: string };
@@ -27,6 +28,11 @@ const NAV: NavItem[] = [
   { key: 'transports', href: '#/transports', label: 'Transports', short: 'Transports', icon: 'truck', show: (m) => can(m, 'transport.order') && m.role !== 'medecin' },
   { key: 'orientations', href: '#/orientations', label: 'Orientations de sortie', short: 'Orientations', icon: 'route', show: (m) => can(m, 'orientation.social') },
   { key: 'dim', href: '#/dim', label: 'Codage et RPU', short: 'Codage', icon: 'list', show: (m) => can(m, 'coding.manage') },
+  { key: 'imagerie', href: '#/imagerie', label: 'Imagerie', short: 'Imagerie', icon: 'scan', show: (m) => m.unit === 'IMG' },
+  { key: 'pharmacie', href: '#/pharmacie', label: 'Conciliations', short: 'Pharmacie', icon: 'pill', show: (m) => can(m, 'reconcile.manage') },
+  { key: 'planning', href: '#/planning', label: 'Planning et remplacements', short: 'Planning', icon: 'calendar', show: (m) => can(m, 'roster.manage') },
+  { key: 'rcp', href: '#/rcp', label: 'RCP cancérologie', short: 'RCP', icon: 'ribbon', show: (m) => (can(m, 'rcp.write') && m.unit === 'MED') || (can(m, 'rcp.register') && !m.unit) },
+  { key: 'maternite', href: '#/maternite', label: 'Naissances', short: 'Naissances', icon: 'baby', show: (m) => can(m, 'birth.declare') || m.unit === 'MAT' },
   { key: 'qualite', href: '#/qualite', label: 'Indicateurs et qualité', short: 'Qualité', icon: 'chart', show: (m) => can(m, 'quality.read') },
   { key: 'identitovigilance', href: '#/identitovigilance', label: 'Identitovigilance', short: 'Identités', icon: 'shield', show: (m) => can(m, 'patient.merge') },
   { key: 'automatisation', href: '#/automatisation', label: 'Agents et IA', short: 'Agents', icon: 'sparkles', show: () => true },
@@ -37,13 +43,13 @@ const PRIMARY: Record<string, string[]> = {
   accueil: ['home', 'patients', 'urgences', 'taches'],
   ioa: ['home', 'urgences', 'patients', 'lits'],
   infirmier: ['home', 'psy', 'service', 'lits', 'taches'],
-  medecin: ['home', 'urgences', 'psy', 'bloc', 'service', 'avis', 'taches'],
+  medecin: ['home', 'urgences', 'psy', 'bloc', 'imagerie', 'service', 'avis', 'taches'],
   secretaire: ['home', 'psy', 'bloc', 'transports', 'patients', 'taches'],
   gestionnaire_lits: ['home', 'lits', 'transports', 'taches'],
   identitovigilance: ['home', 'identitovigilance', 'patients', 'taches'],
   dim: ['home', 'dim', 'qualite', 'service'],
   rssi: ['home', 'securite', 'qualite', 'taches'],
-  cadre: ['home', 'bloc', 'planning', 'lits', 'taches'],
+  cadre: ['home', 'planning', 'bloc', 'lits', 'taches'],
   qualite: ['home', 'qualite', 'taches'],
   assistant_social: ['home', 'orientations', 'patients', 'taches'],
   pharmacien: ['home', 'pharmacie', 'patients', 'taches'],
@@ -121,7 +127,7 @@ const ROLE_ACTIONS: Record<string, [string, string, IconName][]> = {
   identitovigilance: [['#/identitovigilance', 'Doublons', 'merge'], ['#/patients', 'Patients', 'users']],
   dim: [['#/dim', 'Codage et RPU', 'list'], ['#/qualite', 'Indicateurs', 'chart']],
   rssi: [['#/securite', 'Journal d\'audit', 'lock'], ['#/automatisation', 'Agents', 'sparkles']],
-  cadre: [['#/bloc', 'Bloc opératoire', 'scissors'], ['#/taches', 'Mes tâches', 'tasks']],
+  cadre: [['#/planning', 'Planning', 'calendar'], ['#/taches', 'Mes tâches', 'tasks']],
   qualite: [['#/qualite', 'Indicateurs', 'chart'], ['#/taches', 'Mes tâches', 'tasks']],
   assistant_social: [['#/orientations', 'Orientations', 'route'], ['#/taches', 'Mes tâches', 'tasks']],
   pharmacien: [['#/pharmacie', 'Conciliations', 'pill'], ['#/patients', 'Patients', 'users']],
@@ -226,7 +232,12 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   else if (a === 'transports') page = <TransportsPage me={me} />;
   else if (a === 'orientations') page = <OrientationsPage />;
   else if (a === 'dim') page = <DimPage me={me} />;
-  else if (a === 'qualite') page = <QualitePage me={me} />;
+  else if (a === 'qualite') page = <QualitePage me={me} extra={<EigsList me={me} />} />;
+  else if (a === 'imagerie') page = <ImageriePage me={me} />;
+  else if (a === 'pharmacie') page = <PharmaciePage />;
+  else if (a === 'planning') page = <PlanningPage />;
+  else if (a === 'rcp') page = <RcpPage me={me} />;
+  else if (a === 'maternite') page = <MaternitePage me={me} />;
   else if (a === 'identitovigilance') page = <IdentityVigilancePage me={me} />;
   else if (a === 'automatisation') page = <AutomationPage me={me} />;
   else if (a === 'securite') page = <SecurityPage me={me} />;
